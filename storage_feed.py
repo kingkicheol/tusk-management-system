@@ -9,6 +9,12 @@ class StorageFeed:
         self.lock = threading.Lock()
         self.cache = {}
 
+    def invalidate(self, name):
+        with self.lock:
+            for key, value in self.cache.items():
+                if key[-1] == name:
+                    value['nextRead'] = 0
+
     def read(self, name):
         cfg = self.settings()
         key = (cfg['host'], cfg['port'], cfg['scheme'], name)
@@ -22,7 +28,7 @@ class StorageFeed:
                 if not isinstance(items, list):
                     raise ValueError('저장 위치 응답은 배열이어야 합니다.')
                 # Missing carrierId is unknown, not an empty workstation.
-                storages = [dict(name=s['name'], carrierId=s.get('carrierId'), known='carrierId' in s)
+                storages = [dict(name=s['name'], carrierId=s.get('carrierId'), known='carrierId' in s, lockStatus=s.get('lockStatus'))
                             for s in items if isinstance(s, dict) and isinstance(s.get('name'), str)]
                 packet = dict(storages=storages, receivedAt=time.time()*1000, error=None)
                 interval = 3

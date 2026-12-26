@@ -2,12 +2,76 @@ const $ = id => document.getElementById(id);
 const NS = 'http://www.w3.org/2000/svg';
 const TYPES = {1:'일반 포인트',10:'충전 포인트',40:'워크벤치',41:'버퍼 포인트',42:'저장 위치',50:'경유 포인트'};
 let config = {}, data = {mapDataList:[],mapLineList:[]}, points = [], imageSize = null;
+let mapAreas=[];
 let view = {x:-2,y:-16,w:36,h:20}, drag = null, selected = null, busy = false, sample = true;
 let currentMap = '', taskConfigs = [], configMap = '', configHost = '', taskSending = false, taskFinished = false, taskBlocked = false;
+let nextTaskSlot='pick';
+let selectionError='';
 function stationNames(point) {
   return [...new Set((Array.isArray(point.storageList)?point.storageList:[]).filter(s=>s&&typeof s.name==='string'&&s.name.trim()).map(s=>s.name))];
 }
 function pointName(point) { return point.dataType===40?(stationNames(point).join(' / ')||`${point.dataCode} (이름 없음)`):point.dataCode; }
+function taskAreaNames() { return [...new Set((Array.isArray(data.mapAreaList)?data.mapAreaList:[]).filter(a=>a&&typeof a.areaName==='string'&&a.areaName&&!a.isDoor).map(a=>a.areaName))]; }
+function targetKind(name) {
+  if(!name)return null;
+  const bench=points.some(p=>p.dataType===40&&stationNames(p).includes(name)),area=taskAreaNames().includes(name);
+  return bench&&area?'ambiguous':bench?'workbench':area?'area':null;
+}
+function blockedTargetPair(pick,drop) { return targetKind(pick)==='area'&&targetKind(drop)==='workbench'; }
+function workbenchScale(point,stations) {
+  // Match the 1.3m robot body; cap each square at 90% of its closest neighbour gap.
+  let side=1.35;
+  for(const other of stations) {
+    if(other===point)continue;
+    const gap=Math.max(Math.abs(point.x-other.x),Math.abs(point.y-other.y));
+    if(gap>1e-6)side=Math.min(side,gap*.9);
+  }
+  return side/1.7;
+}
+function chargerSymbol(point) {
+  const group=svg('g',{class:'charger-marker',transform:`translate(${point.x} ${-point.y})`});
+  svg('rect',{x:-1.1,y:-.43,width:2.2,height:.86,rx:.08,class:'charger-base'},group);
+  svg('circle',{cx:0,cy:0,r:.33,class:'charger-disc'},group);
+  svg('path',{d:'M -.12 -.12 V -.24 M .12 -.12 V -.24 M -.17 -.1 H .17 V .04 Q .17 .19 0 .19 Q -.17 .19 -.17 .04 Z M 0 .19 V .28',class:'charger-plug'},group);
+  return group;
+}
+function areaLayer() {
+  let layer=$('areas-layer');
+  if(!layer){layer=svg('g',{id:'areas-layer','pointer-events':'none'});$('world').insertBefore(layer,$('lines-layer'));}
+  return layer;
+}
+function parseAreas(items) {
+  if(!Array.isArray(items))return [];
+  return items.flatMap(area=>{
+    if(!area||!Array.isArray(area.vertices))return [];
+    const vertices=area.vertices;
+    if(vertices.some(p=>!p||['x','y'].some(k=>p[k]===null||p[k]===''||typeof p[k]==='boolean'||!Number.isFinite(Number(p[k])))))return [];
+    const coords=vertices.map(p=>({x:Number(p.x),y:Number(p.y)}));
+    if(new Set(coords.map(p=>`${p.x},${p.y}`)).size<3)return [];
+    const signedArea=coords.reduce((sum,p,i)=>{const q=coords[(i+1)%coords.length];return sum+p.x*q.y-q.x*p.y;},0);
+    if(Math.abs(signedArea)<1e-10)return [];
+    return [{name:typeof area.areaName==='string'?area.areaName:'',code:String(area.areaCode??''),vertices:coords,selectable:!area.isDoor&&Boolean(area.areaName)}];
+  });
+}
+function renderAreas(unit) {
+  mapAreas=parseAreas(data.mapAreaList);
+  const layer=areaLayer();layer.replaceChildren();
+  for(const area of mapAreas) {
+    const group=svg('g',{'data-area-code':area.code,'data-area-name':area.name,class:'map-area','pointer-events':area.selectable?'all':'none'},layer);
+    svg('polygon',{points:area.vertices.map(p=>`${p.x},${-p.y}`).join(' '),class:'map-area-border'},group);
+    if(area.selectable) {
+      group.setAttribute('role','button');group.setAttribute('tabindex','0');group.setAttribute('aria-label',`Area ${area.name}`);
+      group.addEventListener('click',()=>chooseWorkbench({dataType:'AREA',areaName:area.name}));
+      group.addEventListener('contextmenu',event=>{if(typeof openStockMenu==='function')openStockMenu(event,'area',[area.name]);});
+      group.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chooseWorkbench({dataType:'AREA',areaName:area.name});}});
+    }
+    if(area.name) {
+      const x=Math.min(...area.vertices.map(p=>p.x)),top=-Math.max(...area.vertices.map(p=>p.y));
+      const label=svg('text',{x:x+unit*.45,y:top+unit*1.1,'font-size':unit*.95,class:'map-area-label'},group);
+      label.textContent=area.name;
+    }
+  }
+}
 function status(message, error=false) { $('status').textContent=message; $('status').classList.toggle('error',error); }
 async function api(url, options={}) {
   const response=await fetch(url,options);
@@ -21,7 +85,7 @@ async function run(fn) {
   busy=true;
   document.querySelectorAll('button').forEach(b=>b.disabled=true);
   try { await fn(); } catch(error) { status(error.message,true); }
-  finally { busy=false; document.querySelectorAll('button').forEach(b=>b.disabled=false); updateTaskControls(); }
+  finally { busy=false; document.querySelectorAll('button').forEach(b=>b.disabled=false); updateTaskControls(); if(typeof updateStockMenu==='function')updateStockMenu(); }
 }
 function svg(tag,attrs={},parent) {
   const el=document.createElementNS(NS,tag);
@@ -42,6 +106,7 @@ function backgroundCorners() {
 }
 function fit() {
   const ext=points.map(p=>({x:p.x,y:-p.y}));
+  if(!$('show-areas')||$('show-areas').checked)for(const area of mapAreas)ext.push(...area.vertices.map(p=>({x:p.x,y:-p.y})));
   if($('show-background').checked) ext.push(...backgroundCorners());
   if(!ext.length) { view={x:-2,y:-16,w:36,h:20};setView();return; }
   let minX=Math.min(...ext.map(p=>p.x)),maxX=Math.max(...ext.map(p=>p.x));
@@ -68,9 +133,12 @@ async function loadBackground() {
 }
 function layers() {
   for(const [toggle,layer] of [['show-background','background-layer'],['show-lines','lines-layer'],['show-points','points-layer'],['show-labels','labels-layer']]) $(layer).style.display=$(toggle).checked?'':'none';
+  areaLayer().style.display=!$('show-areas')||$('show-areas').checked?'':'none';
+  for(const label of areaLayer().querySelectorAll('.map-area-label'))label.style.display=$('show-labels').checked?'':'none';
 }
 function detail(point,element) {
   if(taskSending) return;
+  if(typeof selectRobot==='function')selectRobot(null);
   if(point.dataType===40) { chooseWorkbench(point); return; }
   if(selected) selected.classList.remove('selected');
   selected=element;selected.classList.add('selected');
@@ -89,6 +157,9 @@ function render() {
   const byId=new Map(points.map(p=>[p.dataCode,p]));
   const span=points.length?Math.max(Math.max(...points.map(p=>p.x))-Math.min(...points.map(p=>p.x)),Math.max(...points.map(p=>p.y))-Math.min(...points.map(p=>p.y)),1):30;
   const unit=Math.max(span/95,.06);let count=0;
+  const workbenches=points.filter(p=>p.dataType===40);
+  for(const p of workbenches)p.symbolUnit=workbenchScale(p,workbenches);
+  renderAreas(unit);
   for(const line of data.mapLineList) {
     const a=byId.get(String(line.nodeStart)),b=byId.get(String(line.nodeEnd));
     if(!a||!b) continue;
@@ -96,16 +167,22 @@ function render() {
     const title=svg('title',{},path);title.textContent=String(line.lineCode||'');count++;
   }
   for(const p of points) {
+    const symbolUnit=p.dataType===40?p.symbolUnit:unit;
     const station=[10,40,41,42].includes(p.dataType);
     const fill=({10:'#eab458',40:'#21b39e',41:'#9b8ed0',42:'#6590d5'})[p.dataType]||'#93a5b5';
-    const shape=station?svg('rect',{x:p.x-unit*.85,y:-p.y-unit*.85,width:unit*1.7,height:unit*1.7,rx:unit*.25}):svg('circle',{cx:p.x,cy:-p.y,r:unit*.35});
-    for(const [k,v] of Object.entries({fill,stroke:station?'#ffffff':'#eef2f4','stroke-width':unit*.12,class:'point','data-code':p.dataCode,tabindex:0,role:'button','aria-label':`${pointName(p)} ${TYPES[p.dataType]||'포인트'}`})) shape.setAttribute(k,v);
-    const title=svg('title',{},shape);title.textContent=`${pointName(p)} · ID: ${p.dataCode} · (${p.x}, ${p.y})`;
+    const shape=p.dataType===10?chargerSymbol(p):station?svg('rect',{x:p.x-symbolUnit*.85,y:-p.y-symbolUnit*.85,width:symbolUnit*1.7,height:symbolUnit*1.7,rx:symbolUnit*.12}):svg('circle',{cx:p.x,cy:-p.y,r:unit*.35});
+    for(const [k,v] of Object.entries({fill,stroke:station?'#ffffff':'#eef2f4','stroke-width':unit*.12,class:p.dataType===10?'point charger-marker':'point','data-code':p.dataCode,tabindex:0,role:'button','aria-label':`${pointName(p)} ${TYPES[p.dataType]||'포인트'}`})) shape.setAttribute(k,v);
+    if(![1,50].includes(p.dataType)) {
+      const title=svg('title',{},shape);title.textContent=`${pointName(p)} · ID: ${p.dataCode} · (${p.x}, ${p.y})`;
+    }
     shape.addEventListener('click',()=>detail(p,shape));
+    if(p.dataType===40)shape.addEventListener('contextmenu',event=>{if(typeof openStockMenu==='function')openStockMenu(event,'workbench',stationNames(p));});
     shape.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();detail(p,shape);}});
     $('points-layer').append(shape);
-    const label=svg('text',{x:p.x,y:-p.y+(station?unit*.14:-unit*.65),'text-anchor':'middle','font-size':unit*(station?.48:.52),fill:station?'#153d3a':'#627e90','pointer-events':'none'},$('labels-layer'));
-    label.textContent=pointName(p);
+    if(![1,10,50].includes(p.dataType)) {
+      const label=svg('text',{'data-code':p.dataCode,x:p.x,y:-p.y+(station?symbolUnit*.14:-unit*.65),'text-anchor':'middle','font-size':symbolUnit*(station?.48:.52),fill:station?'#153d3a':'#627e90','pointer-events':'none'},$('labels-layer'));
+      label.textContent=pointName(p);
+    }
   }
   $('empty').hidden=points.length>0;
   $('point-count').textContent=`${points.length} 포인트`;$('line-count').textContent=`${count} 경로`;
@@ -147,7 +224,8 @@ $('demo').onclick=()=>run(demo);
 $('upload').addEventListener('change',e=>{const file=e.target.files[0];if(!file)return;run(async()=>{const form=new FormData();form.append('file',file);await api('/api/background',{method:'POST',body:form});config.hasBackground=true;await loadBackground();fit();status('배경 지도를 등록했습니다. 해상도와 원점 값을 입력해 위치를 맞추세요.');});e.target.value='';});
 $('remove-bg').onclick=()=>run(async()=>{await api('/api/background',{method:'DELETE'});config.hasBackground=false;await loadBackground();fit();status('배경 지도를 삭제했습니다.');});
 for(const id of ['show-background','show-lines','show-points','show-labels'])$(id).onchange=layers;
-$('close-detail').onclick=()=>{$('detail').hidden=true;if(selected)selected.classList.remove('selected');};
+if($('show-areas'))$('show-areas').onchange=()=>{layers();fit();};
+$('close-detail').onclick=()=>{$('detail').hidden=true;if(selected)selected.classList.remove('selected');if(typeof selectRobot==='function')selectRobot(null);};
 $('fit').onclick=fit;
 function zoom(factor,anchor={x:view.x+view.w/2,y:view.y+view.h/2}) {
   if(view.w*factor<.01||view.w*factor>1e7)return;
@@ -155,7 +233,7 @@ function zoom(factor,anchor={x:view.x+view.w/2,y:view.y+view.h/2}) {
 }
 $('zoom-in').onclick=()=>zoom(.8);$('zoom-out').onclick=()=>zoom(1.25);
 $('scene').addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY>0?1.12:1/1.12,worldPosition(e));},{passive:false});
-$('scene').addEventListener('pointerdown',e=>{if(e.target.closest('.point, .robot-marker')||e.button!==0)return;drag={id:e.pointerId,start:{x:e.clientX,y:e.clientY},view:{...view}};$('scene').setPointerCapture(e.pointerId);});
+$('scene').addEventListener('pointerdown',e=>{if(e.target.closest('.point, .robot-marker, .map-area[role="button"]')||e.button!==0)return;drag={id:e.pointerId,start:{x:e.clientX,y:e.clientY},view:{...view}};$('scene').setPointerCapture(e.pointerId);});
 $('scene').addEventListener('pointermove',e=>{
   const p=worldPosition(e);$('coordinates').textContent=`X ${p.x.toFixed(3)} · Y ${(-p.y).toFixed(3)}`;
   if(drag) {const bounds=$('scene').getBoundingClientRect();const scale=Math.min(bounds.width/view.w,bounds.height/view.h);if(!drag.start){drag.start={x:e.clientX,y:e.clientY};drag.view={...view};}view.x=drag.view.x-(e.clientX-drag.start.x)/scale;view.y=drag.view.y-(e.clientY-drag.start.y)/scale;setView();}
@@ -164,19 +242,52 @@ for(const ev of ['pointerup','pointercancel','lostpointercapture'])$('scene').ad
 new ResizeObserver(()=>{if(!drag)fit();}).observe($('canvas'));
 function newTaskId() { return `WEB-${crypto.randomUUID()}`; }
 function resetTask() {
+  selectionError='';
+  nextTaskSlot='pick';
   taskFinished=false;taskBlocked=false;
   $('task-pick').value='';$('task-drop').value='';$('task-id').value=newTaskId();
   $('task-result').textContent='';$('task-result').className='';
   updateTaskControls();
 }
+function clearTaskSlot(slot) {
+  if(busy||taskSending||taskFinished||taskBlocked)return;
+  $(`task-${slot}`).value='';nextTaskSlot=slot;
+  $('task-result').textContent='';$('task-result').className='';
+  updateTaskControls();
+}
+function assignWorkbench(names) {
+  const pick=$('task-pick').value,drop=$('task-drop').value;
+  if(pick&&names.includes(pick)){clearTaskSlot('pick');return true;}
+  if(drop&&names.includes(drop)){clearTaskSlot('drop');return true;}
+  if(names.length!==1)return false;
+  const slot=!$(`task-${nextTaskSlot}`).value?nextTaskSlot:!pick?'pick':!drop?'drop':'drop';
+  const nextPick=slot==='pick'?names[0]:pick,nextDrop=slot==='drop'?names[0]:drop;
+  if(blockedTargetPair(nextPick,nextDrop)||targetKind(names[0])==='ambiguous') {
+    selectionError='Area → Workbench는 선택할 수 없습니다. 대상을 취소하거나 Area를 선택하세요.';
+    return true;
+  }
+  $(`task-${slot}`).value=names[0];
+  nextTaskSlot=!$('task-pick').value?'pick':!$('task-drop').value?'drop':'drop';
+  return true;
+}
+function closeTaskPanel() {
+  if(taskSending)return;
+  resetTask();$('task-panel').hidden=true;
+}
 function updateTaskControls() {
   const pick=$('task-pick').value,drop=$('task-drop').value;
-  $('send-task').disabled=busy||taskSending||sample||taskFinished||taskBlocked||!pick||!drop||pick===drop||!$('task-config').value;
+  const invalidPair=blockedTargetPair(pick,drop),ambiguous=[pick,drop].some(n=>targetKind(n)==='ambiguous');
+  $('send-task').disabled=busy||taskSending||sample||taskFinished||taskBlocked||!pick||!drop||pick===drop||invalidPair||ambiguous||!$('task-config').value;
   $('send-task').textContent=taskSending?'전송 중…':taskFinished?'전송 완료':'보내기';
   $('reset-task').disabled=busy||taskSending;
   $('close-task').disabled=taskSending;
   for(const id of ['task-pick','task-drop','task-id','task-config','task-mode','reload-configs'])$(id).disabled=taskSending||taskFinished||taskBlocked;
-  $('selection-hint').textContent=sample?'샘플 모드에서는 작업을 전송할 수 없습니다.':!pick?'지도에서 워크벤치를 클릭해 Pick을 선택하세요.':!drop?'지도에서 다음 워크벤치를 클릭하면 Drop으로 선택됩니다.':pick===drop?'Pick과 Drop을 서로 다르게 선택하세요.':'지도에서 워크벤치를 클릭하면 Drop이 변경됩니다.';
+  for(const slot of ['pick','drop'])if($(`clear-task-${slot}`))$(`clear-task-${slot}`).disabled=busy||taskSending||taskFinished||taskBlocked||!$(`task-${slot}`).value;
+  $('selection-hint').textContent=invalidPair?'Area → Workbench는 허용하지 않습니다.':pick&&drop&&pick===drop?'Pick과 Drop을 서로 다르게 선택하세요.':`${sample?'샘플 모드 · 전송 비활성. ':''}${!pick||!drop?`다음 클릭은 ${nextTaskSlot==='pick'?'Pick':'Drop'}에 들어갑니다.`:'다음 클릭은 Drop을 변경합니다.'} 선택한 대상을 다시 클릭하면 취소됩니다.`;
+  for(const slot of ['pick','drop'])for(const option of $(`task-${slot}`).options)option.disabled=targetKind(option.value)==='ambiguous'||(slot==='drop'?blockedTargetPair(pick,option.value):blockedTargetPair(option.value,drop));
+  for(const area of document.querySelectorAll('.map-area')){
+    const name=area.getAttribute('data-area-name');area.classList.toggle('task-pick',name===pick);area.classList.toggle('task-drop',name===drop);
+  }
   for(const shape of document.querySelectorAll('.point')) {
     const code=shape.getAttribute('data-code');
     const point=points.find(p=>p.dataCode===code),names=point?stationNames(point):[];
@@ -187,8 +298,11 @@ function populateWorkbenches() {
   const stations=points.filter(p=>p.dataType===40);
   for(const id of ['task-pick','task-drop']) {
     const previous=$(id).value;$(id).replaceChildren();
-    const empty=document.createElement('option');empty.value='';empty.textContent='워크벤치 선택';$(id).append(empty);
-    for(const p of stations) for(const name of stationNames(p)) {const option=document.createElement('option');option.value=name;option.textContent=`${name} · ID ${p.dataCode}`;$(id).append(option);}
+    const empty=document.createElement('option');empty.value='';empty.textContent='대상 선택';$(id).append(empty);
+    const benchGroup=document.createElement('optgroup');benchGroup.label='Workbench';$(id).append(benchGroup);
+    for(const p of stations) for(const name of stationNames(p)) {const option=document.createElement('option');option.value=name;option.textContent=name;benchGroup.append(option);}
+    const areaGroup=document.createElement('optgroup');areaGroup.label='Area';$(id).append(areaGroup);
+    for(const name of taskAreaNames()){const option=document.createElement('option');option.value=name;option.textContent=name;areaGroup.append(option);}
     $(id).value=previous;
   }
 }
@@ -208,15 +322,16 @@ async function loadTaskConfigs() {
 }
 function chooseWorkbench(point) {
   if(busy||taskSending) return;
+  if(typeof selectRobot==='function')selectRobot(null);
   toggleSettings(false,false);
   $('detail').hidden=true;
   if(taskFinished||taskBlocked) resetTask();
   populateWorkbenches();
   if(typeof paintStorage==='function') paintStorage();
-  const names=stationNames(point);
-  if(names.length===1) {
-    if(!$('task-pick').value) $('task-pick').value=names[0]; else $('task-drop').value=names[0];
-    $('task-result').textContent='';$('task-result').className='';
+  const names=point.dataType==='AREA'?[point.areaName]:stationNames(point);
+  selectionError='';
+  if(assignWorkbench(names)) {
+    $('task-result').textContent=selectionError;$('task-result').className=selectionError?'error':'';
   } else {
     $('task-result').textContent=names.length?`이 포인트에는 ${names.join(', ')}가 있습니다. 선택 상자에서 사용할 워크벤치를 지정하세요.`:`포인트 ${point.dataCode}에 워크벤치 이름이 없습니다. 서버의 storageList 설정을 확인하세요.`;
     $('task-result').className='error';
@@ -231,8 +346,15 @@ function chooseWorkbench(point) {
     loadTaskConfigs().catch(error=>{$('task-result').textContent=error.message;$('task-result').className='error';updateTaskControls();});
   }
 }
-for(const id of ['task-pick','task-drop','task-config'])$(id).addEventListener('change',updateTaskControls);
-$('close-task').onclick=()=>{$('task-panel').hidden=true;};
+for(const slot of ['pick','drop']) {
+  $(`task-${slot}`).addEventListener('change',()=>{
+    nextTaskSlot=!$(`task-${slot}`).value?slot:!$('task-pick').value?'pick':!$('task-drop').value?'drop':'drop';
+    updateTaskControls();
+  });
+  if($(`clear-task-${slot}`))$(`clear-task-${slot}`).onclick=()=>clearTaskSlot(slot);
+}
+$('task-config').addEventListener('change',updateTaskControls);
+$('close-task').onclick=closeTaskPanel;
 $('reset-task').onclick=resetTask;
 $('reload-configs').onclick=()=>run(loadTaskConfigs);
 function toggleSettings(open,restoreFocus=true) {
@@ -266,7 +388,7 @@ $('task-form').addEventListener('submit',async e=>{
     taskBlocked=true;$('task-result').textContent=error.message+' 전송한 Task ID: '+payload.taskId;
     $('task-result').className='error';status('작업 전송 결과를 확인하세요.',true);
   } finally {
-    taskSending=false;document.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);updateTaskControls();
+    taskSending=false;document.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);updateTaskControls();if(typeof updateStockMenu==='function')updateStockMenu();
   }
 });
 run(async()=>{

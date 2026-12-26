@@ -4,6 +4,7 @@ import json
 import math
 import os
 import sqlite3
+import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -13,6 +14,7 @@ from flask import Flask, jsonify, render_template, request, send_file
 from PIL import Image, UnidentifiedImageError
 from robot_feed import RobotFeed
 from storage_feed import StorageFeed
+from task_targets import TaskTargets
 
 ROOT = Path(__file__).resolve().parent
 API_SCHEME = "http"
@@ -34,6 +36,8 @@ def workstation_names(point):
 
 def create_app(data_dir=None):
     app = Flask(__name__)
+    app.config['TEMPLATES_AUTO_RELOAD'] = True
+    app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
     app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
     store = Path(data_dir) if data_dir else ROOT / "instance"
     store.mkdir(parents=True, exist_ok=True)
@@ -109,10 +113,18 @@ def create_app(data_dir=None):
 
     robot_feed = RobotFeed(settings, rpc)
     storage_feed = StorageFeed(settings, rpc)
+    task_targets = TaskTargets(settings, rpc)
 
     @app.get("/api/robots")
     def robots():
         return jsonify(robot_feed.read())
+
+    @app.get('/api/robot-targets')
+    def robot_targets():
+        snapshot = robot_feed.read()
+        if snapshot['error'] or time.time()*1000-snapshot['receivedAt']>3500:
+            return jsonify(tasks={}, receivedAt=0, error='로봇 위치 수신 대기 중')
+        return jsonify(task_targets.read(snapshot['robots']))
 
     @app.get("/api/storage")
     def storage_status():
@@ -120,6 +132,43 @@ def create_app(data_dir=None):
         if not name:
             raise ValueError('지도를 선택하세요.')
         return jsonify(storage_feed.read(name))
+
+    @app.post('/api/storage/modify')
+    def modify_storage():
+        origin = request.headers.get('Origin')
+        if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+            return jsonify(error='다른 사이트에서 보낸 변경 요청은 허용하지 않습니다.'), 403
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or body.get('sample') is not False:
+            raise ValueError('실제 서버 지도에서만 화물 상태를 변경할 수 있습니다.')
+        map_name, name = body.get('mapName'), body.get('name')
+        kind, action = body.get('kind'), body.get('action')
+        if not all(isinstance(v, str) and v.strip() and len(v) <= 200 for v in (map_name, name)):
+            raise ValueError('지도와 대상 이름을 확인하세요.')
+        if kind not in ('workbench', 'area') or action not in ('in', 'out'):
+            raise ValueError('올바른 대상 유형과 Stock In/Out 동작을 선택하세요.')
+        cfg = settings()
+        map_data = rpc('/rpc/map/info', {'mapName': map_name}, cfg)
+        if not isinstance(map_data, dict):
+            raise ValueError('지도 정보를 확인할 수 없습니다.')
+        workbenches = {n for p in map_data.get('mapDataList', []) if isinstance(p, dict) and str(p.get('dataType')) == '40' for n in workstation_names(p)}
+        areas = {a['areaName'] for a in (map_data.get('mapAreaList') or []) if isinstance(a, dict) and isinstance(a.get('areaName'), str) and a['areaName'] and not a.get('isDoor')}
+        if name not in (areas if kind == 'area' else workbenches):
+            raise ValueError('선택한 지도에 없는 대상입니다. ID 대신 대상 이름을 사용하세요.')
+        if name in areas & workbenches:
+            raise ValueError('Area와 워크벤치 이름이 중복되어 변경할 수 없습니다.')
+        # Area names are intentionally passed through as requested; never fan out on rejection.
+        payload = [{'name': name, 'carrierId': '1' if action == 'in' else None}]
+        try:
+            rpc('/rpc/storage/modify', payload, cfg)
+        except LotharRejected as exc:
+            storage_feed.invalidate(map_name)
+            return jsonify(error=f'Lothar가 화물 상태 변경을 거부했습니다: {exc}'), 400
+        except (ValueError, URLError, TimeoutError, OSError) as exc:
+            storage_feed.invalidate(map_name)
+            return jsonify(error=f'변경 결과를 확인하지 못했습니다: {exc}. 실제 화물 상태를 새로 조회한 뒤 확인하세요. 자동 재전송하지 않았습니다.'), 502
+        storage_feed.invalidate(map_name)
+        return jsonify(ok=True, name=name, kind=kind, action=action)
 
     @app.route("/api/settings", methods=["GET", "POST"])
     def configuration():
@@ -181,7 +230,7 @@ def create_app(data_dir=None):
         name, pick, drop = field("mapName"), field("pick"), field("drop")
         task_id, config_id = field("taskId"), field("configId")
         if pick == drop:
-            raise ValueError("Pick과 Drop은 서로 다른 워크벤치를 선택하세요.")
+            raise ValueError("Pick과 Drop은 서로 다른 대상을 선택하세요.")
         if body.get("mode") != "single":
             raise ValueError("현재는 Single time 모드만 지원합니다.")
         cfg = settings()  # Keep the same upstream server throughout validation and dispatch.
@@ -197,8 +246,14 @@ def create_app(data_dir=None):
         if not isinstance(map_data, dict) or not isinstance(map_data.get("mapDataList"), list):
             raise ValueError("워크벤치 검증을 위한 지도 응답이 올바르지 않습니다.")
         workbenches = {name for p in map_data['mapDataList'] if isinstance(p, dict) and str(p.get("dataType")) == '40' for name in workstation_names(p)}
-        if pick not in workbenches or drop not in workbenches:
-            raise ValueError("선택한 지도에 없는 워크벤치 이름입니다. 포인트 ID가 아닌 storageList의 name(a1 등)이 필요합니다. 지도를 새로고침하고 다시 선택하세요.")
+        areas = {a['areaName'] for a in map_data.get('mapAreaList', []) if isinstance(a, dict) and isinstance(a.get('areaName'), str) and a['areaName'] and not a.get('isDoor')}
+        valid = workbenches | areas
+        if pick not in valid or drop not in valid:
+            raise ValueError("선택한 지도에 없는 대상입니다. 워크벤치 이름 또는 Area 이름으로 선택하세요.")
+        if pick in workbenches & areas or drop in workbenches & areas:
+            raise ValueError("워크벤치와 Area 이름이 중복됩니다. Lothar에서 이름을 구분하세요.")
+        if pick in areas and drop in workbenches:
+            raise ValueError("Area → Workbench 작업은 허용하지 않습니다. Area → Area 또는 Workbench → Area로 선택하세요.")
         configs = rpc("/rpc/task/config", cfg=cfg)
         if not isinstance(configs, list) or config_id not in {x.get('name') for x in configs if isinstance(x, dict)}:
             raise ValueError("서버에 등록된 Task Configuration을 선택하세요.")
@@ -258,17 +313,19 @@ def create_app(data_dir=None):
 
     @app.get("/api/demo")
     def demo():
-        points, lines = [], []
+        points, lines, areas = [], [], []
         def point(code, x, y, kind):
             p = dict(dataCode=code, x=x, y=y, dataType=kind)
             if kind == 40:
-                p['storageList'] = [{'name': code.lower(), 'carrierId': '1' if sum(ord(c) for c in code)%3==0 else None}]
+                p['storageList'] = [{'name': code.lower(), 'carrierId': '1' if sum(ord(c) for c in code)%3==0 else None, 'lockStatus': 'lock' if sum(ord(c) for c in code)%7==0 else 'unlock'}]
             points.append(p)
         for i in range(16):
             point(str(500000 + i), i * 2.0, 12, 1)
             if i:
                 lines.append(dict(lineCode=f"L{i}", nodeStart=str(499999+i), nodeEnd=str(500000+i)))
         for area, start, rows, cols in [("A", 3, 4, 4), ("B", 18, 4, 1), ("T", 24, 4, 3)]:
+            left, right = start-.9, start+(cols-1)*1.1+.9
+            areas.append(dict(areaCode=f'DEMO-{area}', areaName=f'area_{area.lower()}', vertices=[dict(x=left,y=1),dict(x=right,y=1),dict(x=right,y=6.7),dict(x=left,y=6.7)]))
             for row in range(rows):
                 for col in range(cols):
                     code = f"{area}{row*cols+col+1}"
@@ -278,7 +335,7 @@ def create_app(data_dir=None):
                         lines.append(dict(lineCode=f"W{code}", nodeStart=near, nodeEnd=code))
         point("CHARGE-1", 0, 7, 10)
         lines.append(dict(lineCode="LC", nodeStart="500000", nodeEnd="CHARGE-1"))
-        return jsonify(mapDataList=points, mapLineList=lines)
+        return jsonify(mapDataList=points, mapLineList=lines, mapAreaList=areas)
 
     return app
 

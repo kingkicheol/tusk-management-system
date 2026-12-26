@@ -113,6 +113,31 @@ class ViewerTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/tasks',json=payload|{'mode':'loop'}).status_code,400)
         self.assertEqual(self.client.post('/api/tasks',json=payload,headers={'Origin':'https://other.example'}).status_code,403)
 
+    def test_area_target_combinations(self):
+        calls=[]
+        self.client.post('/api/settings',json={'host':'127.0.0.1'})
+        class Opener:
+            def open(self,req,timeout):
+                if req.full_url.endswith('/task/create'):
+                    calls.append(json.loads(req.data))
+                    value=None
+                elif req.full_url.endswith('/task/config'):
+                    value=[{'name':'DEF'}]
+                else:
+                    value={'mapDataList':[{'dataCode':'500403','dataType':40,'storageList':[{'name':'a1'}]},{'dataCode':'500405','dataType':40,'storageList':[{'name':'a2'}]}], 'mapAreaList':[{'areaName':'area_a'},{'areaName':'area_b'},{'areaName':'door','isDoor':True}]}
+                return io.BytesIO(json.dumps({'code':200,'data':value}).encode())
+        base={'sample':False,'mapName':'M','configId':'DEF','mode':'single'}
+        with patch('urllib.request.build_opener',return_value=Opener()):
+            for i,(pick,drop) in enumerate([('a1','a2'),('a1','area_a'),('area_a','area_b')]):
+                response=self.client.post('/api/tasks',json=base|{'pick':pick,'drop':drop,'taskId':f'ALLOW-{i}'})
+                self.assertEqual(response.status_code,200,response.json)
+                self.assertEqual(calls[-1]['targets'],[pick,drop])
+            before=len(calls)
+            for i,(pick,drop) in enumerate([('area_a','a1'),('area_b','a2'),('a1','door'),('area_a','area_a'),('area_a','MISSING')]):
+                response=self.client.post('/api/tasks',json=base|{'pick':pick,'drop':drop,'taskId':f'DENY-{i}'})
+                self.assertEqual(response.status_code,400,response.json)
+            self.assertEqual(len(calls),before,'Forbidden routes must never reach task/create')
+
     def test_uncertain_task_is_never_automatically_retried(self):
         from unittest.mock import patch
         from urllib.error import URLError

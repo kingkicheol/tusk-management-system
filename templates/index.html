@@ -24,6 +24,7 @@
   <p class="hint">원점은 이미지 왼쪽 아래의 지도 좌표입니다.<br>ROS 지도는 YAML의 resolution·origin 값을 입력하세요. 회전은 radian을 도로 변환합니다.</p>
   <div class="section-title">LAYERS</div>
   <label class="check"><input id="show-background" type="checkbox" checked> 배경 지도</label>
+  <label class="check"><input id="show-areas" type="checkbox" checked> Area 영역 · 이름</label>
   <label class="check"><input id="show-lines" type="checkbox" checked> 연결 경로</label>
   <label class="check"><input id="show-points" type="checkbox" checked> 포인트 · 워크벤치</label>
   <label class="check"><input id="show-labels" type="checkbox" checked> 이름 표시</label>
@@ -33,7 +34,7 @@
 <main>
   <header><div><div class="eyebrow">TMS · TUSK MANAGEMENT SYSTEM</div><h1 id="map-title">샘플 작업장</h1></div><div class="header-actions"><span id="point-count">0 포인트</span><span id="line-count">0 경로</span><button id="fit">전체 보기 ↗</button><button id="open-settings" type="button" aria-label="설정 열기" aria-controls="settings-panel" aria-expanded="false" title="설정">⚙</button></div></header>
   <div id="status" role="status" aria-live="polite">화면을 준비하고 있습니다.</div>
-  <div id="canvas"><svg id="scene" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="워크벤치와 연결 경로 지도"><g id="world"><g id="background-layer"></g><g id="lines-layer"></g><g id="points-layer"></g><g id="labels-layer"></g><g id="robots-layer"></g></g></svg>
+  <div id="canvas"><svg id="scene" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="워크벤치와 연결 경로 지도"><g id="world"><g id="background-layer"></g><g id="areas-layer" pointer-events="none"></g><g id="lines-layer"></g><g id="points-layer"></g><g id="labels-layer"></g><g id="robot-targets-layer"></g><g id="robots-layer"></g></g></svg>
     <div class="legend"><span><i class="bench-empty"></i>빈 워크벤치</span><span><i class="bench-full"></i>화물 있음</span><span><i class="bench-unknown"></i>상태 미확인</span><span><i class="normal"></i>일반 포인트</span><span><i class="charge"></i>충전</span></div>
     <div id="empty" hidden>표시할 포인트가 없습니다.</div>
     <div class="zoom"><button id="zoom-in" aria-label="확대">＋</button><button id="zoom-out" aria-label="축소">−</button></div>
@@ -47,8 +48,8 @@
   <p id="task-map" class="task-map"></p>
   <form id="task-form">
     <div class="task-card task-targets">
-      <div class="target-row"><span class="step">1</span><span class="pick-arrow">↥</span><label for="task-pick">Pick<select id="task-pick" required><option value="">워크벤치 선택</option></select></label></div>
-      <div class="target-row"><span class="step">2</span><span class="drop-arrow">↧</span><label for="task-drop">Drop<select id="task-drop" required><option value="">워크벤치 선택</option></select></label></div>
+      <div class="target-row"><span class="step">1</span><span class="pick-arrow">↥</span><label for="task-pick">Pick<span class="target-control"><select id="task-pick" required><option value="">대상 선택</option></select><button id="clear-task-pick" type="button" class="clear-target" aria-label="Pick 선택 취소" title="Pick 선택 취소" disabled>×</button></span></label></div>
+      <div class="target-row"><span class="step">2</span><span class="drop-arrow">↧</span><label for="task-drop">Drop<span class="target-control"><select id="task-drop" required><option value="">대상 선택</option></select><button id="clear-task-drop" type="button" class="clear-target" aria-label="Drop 선택 취소" title="Drop 선택 취소" disabled>×</button></span></label></div>
       <p id="selection-hint" class="hint">지도에서 다음 워크벤치를 클릭하면 Drop으로 선택됩니다.</p>
     </div>
     <div class="task-card"><h3>Configuration</h3>
@@ -60,7 +61,7 @@
     </div>
     <div id="task-result" role="status" aria-live="polite"></div>
     <div class="task-actions"><button id="reset-task" type="button">새 작업</button><button id="send-task" class="primary" type="submit">보내기</button></div>
-    <p class="hint">첫 클릭은 Pick, 두 번째는 Drop입니다. 이후 클릭은 Drop을 변경합니다. 각 선택 상자에서도 수정할 수 있습니다.</p>
+    <p class="hint">첫 클릭은 Pick, 두 번째는 Drop입니다. 선택한 대상을 다시 클릭하거나 칸 옆 ×를 누르면 취소됩니다. 다음 클릭은 취소한 칸에 들어갑니다. 창을 닫으면 선택이 초기화됩니다.</p>
   </form>
 </section>
 <script src="/static/app.js"></script>

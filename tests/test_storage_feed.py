@@ -7,7 +7,7 @@ from storage_feed import StorageFeed
 class StorageTests(unittest.TestCase):
     def setUp(self):
         self.cfg={'host':'localhost','port':7777,'scheme':'http'}
-        self.rpc=Mock(return_value=[{'name':'a1','carrierId':None},{'name':'a2','carrierId':'1'},{'name':'a3','carrierId':''},{'name':'a4'}])
+        self.rpc=Mock(return_value=[{'name':'a1','carrierId':None,'lockStatus':'unlock'},{'name':'a2','carrierId':'1','lockStatus':'lock'},{'name':'a3','carrierId':''},{'name':'a4'}])
         self.feed=StorageFeed(lambda:self.cfg,self.rpc)
 
     def test_shared_map_scoped_cache_and_cargo_semantics(self):
@@ -20,6 +20,9 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(one['storages'][1]['carrierId'],'1')
         self.assertEqual(one['storages'][2]['carrierId'],'')
         self.assertFalse(one['storages'][3]['known'])
+        self.assertEqual(one['storages'][0]['lockStatus'],'unlock')
+        self.assertEqual(one['storages'][1]['lockStatus'],'lock')
+        self.assertIsNone(one['storages'][2]['lockStatus'])
         self.feed.read('OTHER')
         self.assertEqual(self.rpc.call_count,2)
 

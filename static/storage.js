@@ -5,11 +5,34 @@ function cargoState(storage) {
   if(!storage||storage.known===false||!Object.hasOwn(storage,'carrierId')) return 'unknown';
   return storage.carrierId===null||storage.carrierId===''?'empty':'full';
 }
+function lockState(storage) {
+  const value=typeof storage?.lockStatus==='string'?storage.lockStatus.trim().toLowerCase():'';
+  return ['lock','locked'].includes(value)?'locked':['unlock','unlocked'].includes(value)?'unlocked':'unknown';
+}
+function benchLock(point) {
+  const states=stationNames(point).map(name=>lockState(storageStates.get(name)));
+  return states.includes('locked')?'locked':states.length&&states.every(s=>s==='unlocked')?'unlocked':'unknown';
+}
+function applyDemoCargo(phase) {
+  if(!sample)return;
+  storageStates.set('a1',{...storageStates.get('a1'),name:'a1',carrierId:phase===0?'DEMO-BOX':null});
+  storageStates.set('b1',{...storageStates.get('b1'),name:'b1',carrierId:phase===2?'DEMO-BOX':null});
+  storageStamp=Date.now();paintStorage();
+}
 function resetStorageLayer(unit) {
+  if(typeof closeStockMenu==='function')closeStockMenu();
   storageScope=activeStorageScope();storageStates.clear();storageError='';storageStamp=Date.now();
   for(const p of points.filter(p=>p.dataType===40)) {
     for(const s of p.storageList||[]) if(s&&typeof s.name==='string') storageStates.set(s.name,s);
-    svg('rect',{x:p.x-unit*.57,y:-p.y-unit*.57,width:unit*1.14,height:unit*1.14,rx:unit*.13,class:'cargo-indicator','data-code':p.dataCode,'pointer-events':'none'},$('points-layer'));
+    const box=svg('g',{class:'cargo-indicator','data-code':p.dataCode,'pointer-events':'none',transform:`translate(${p.x} ${-p.y}) scale(${p.symbolUnit??unit})`},$('points-layer'));
+    svg('rect',{x:-.64,y:-.64,width:1.28,height:1.28,rx:.09,class:'cargo-box'},box);
+    svg('path',{d:'M -.64 0 H .64 M 0 -.64 V .64',class:'cargo-tape'},box);
+    const u=p.symbolUnit??unit;
+    const lock=svg('g',{class:'bench-lock','data-code':p.dataCode,'pointer-events':'none',transform:`translate(${p.x} ${-p.y}) scale(${u})`,style:'display:none'},$('points-layer'));
+    svg('circle',{r:.45,class:'lock-badge'},lock);
+    svg('path',{d:'M -.16 -.03 V -.19 A .16 .16 0 0 1 .16 -.19 V -.03',class:'lock-shackle'},lock);
+    svg('rect',{x:-.23,y:-.04,width:.46,height:.35,rx:.04,class:'lock-body'},lock);
+    svg('path',{d:'M 0 .08 V .2',class:'lock-keyhole'},lock);
   }
   paintStorage();
   clearTimeout(storageTimer);storageTimer=setTimeout(pollStorage,0);
@@ -30,23 +53,32 @@ function paintStorage() {
     shape.classList.toggle('bench-full-point',state==='full');
     shape.classList.toggle('bench-unknown-point',state==='unknown');
     const text=state==='full'?'화물 있음':state==='empty'?'비어 있음':'상태 미확인';
-    shape.setAttribute('aria-label',`${pointName(p)} 워크벤치 · ${text}`);
-    shape.querySelector('title').textContent=`${pointName(p)} · ${text} · ID ${p.dataCode}`;
+    const locked=benchLock(p),lockText=locked==='locked'?'잠김':locked==='unlocked'?'잠금 해제':'잠금 상태 미확인';
+    shape.setAttribute('aria-label',`${pointName(p)} 워크벤치 · ${text} · ${lockText}`);
+    shape.querySelector('title').textContent=`${pointName(p)} · ${text} · ${lockText} · ID ${p.dataCode}`;
     if(state==='full')full++;else if(state==='empty')empty++;else unknown++;
   }
   for(const inner of document.querySelectorAll('.cargo-indicator')) {
     const p=byCode.get(inner.getAttribute('data-code'));
     inner.style.display=p&&benchState(p)==='full'?'':'none';
   }
+  for(const icon of document.querySelectorAll('.bench-lock')) {
+    const p=byCode.get(icon.getAttribute('data-code'));
+    icon.style.display=p&&benchLock(p)==='locked'?'':'none';
+    icon.classList.toggle('lock-stale',Boolean(storageError)||Date.now()-storageStamp>12000);
+  }
+  for(const label of document.querySelectorAll('#labels-layer text[data-code]')) {
+    const p=byCode.get(label.getAttribute('data-code'));
+    label.style.visibility=p&&p.dataType===40&&benchLock(p)==='locked'?'hidden':'visible';
+  }
   for(const id of ['task-pick','task-drop']) for(const option of $(id).options) {
     if(!option.value)continue;
-    const point=points.find(p=>stationNames(p).includes(option.value));
-    const state=!point||storageError||Date.now()-storageStamp>12000?'unknown':cargoState(storageStates.get(option.value));
-    option.textContent=`${option.value} · ${state==='full'?'화물 있음':state==='empty'?'비어 있음':'미확인'} · ID ${point?.dataCode||'—'}`;
+    option.textContent=option.value;
   }
   $('storage-status').textContent=`${sample?'샘플 · ':''}빈 곳 ${empty} · 화물 ${full}${unknown?' · 미확인 '+unknown:''}`;
   $('storage-status').title=storageError||'저장 위치 상태를 3초 간격으로 확인합니다. 색상은 상태 안내이며 작업 전송 가능 여부를 보장하지 않습니다.';
   $('storage-status').classList.toggle('delayed',Boolean(storageError));
+  if(typeof updateStockMenu==='function')updateStockMenu();
 }
 async function pollStorage() {
   if(storagePolling)return;
@@ -67,3 +99,59 @@ async function pollStorage() {
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){paintStorage();pollStorage();}});
 // A workbench panel may open between status polls; decorate its choices immediately.
 for(const id of ['task-pick','task-drop'])$(id).addEventListener('focus',paintStorage);
+
+// Context actions are independent of the Pick/Drop selection draft.
+let stockContext=null,stockSending=false;
+const stockMenu=document.createElement('section');
+stockMenu.id='stock-menu';stockMenu.hidden=true;
+stockMenu.setAttribute('role','dialog');stockMenu.setAttribute('aria-label','워크벤치 상태 관리');
+stockMenu.innerHTML='<div class="stock-heading"><strong id="stock-heading"></strong><button type="button" id="stock-close" aria-label="화물 메뉴 닫기">×</button></div><select id="stock-name" aria-label="화물 변경 대상"></select><p id="stock-scope"></p><button type="button" id="stock-in">＋ Stock In · 화물 등록</button><button type="button" id="stock-out">− Stock Out · 화물 제거</button><p id="stock-result" role="status" aria-live="polite"></p>';
+document.body.append(stockMenu);
+function closeStockMenu() {if(!stockSending){stockContext=null;stockMenu.hidden=true;}}
+function updateStockMenu() {
+  if(!stockContext)return;
+  const name=$('stock-name').value,known=!storageError&&Date.now()-storageStamp<=12000;
+  const state=known?cargoState(storageStates.get(name)):'unknown';
+  const locked=busy||taskSending||stockSending||sample||!name||stockContext.scope!==activeStorageScope();
+  $('stock-in').disabled=locked||(stockContext.kind==='workbench'&&state!=='empty')||(stockContext.kind==='area'&&!known);
+  $('stock-out').disabled=locked||(stockContext.kind==='workbench'&&state!=='full')||(stockContext.kind==='area'&&!known);
+  $('stock-name').disabled=stockSending;$('stock-close').disabled=stockSending;
+  $('stock-heading').textContent=stockContext.kind==='area'?'Area · 전체 화물 변경':'Workbench · 화물 변경';
+  $('stock-scope').textContent=sample?'샘플 모드 · 실제 변경 비활성':!known?'상태 수신 대기 · 변경 비활성':stockContext.kind==='area'?'영역 안 워크벤치 전체에 변경을 요청합니다.':state==='full'?'현재 화물 있음':state==='empty'?'현재 비어 있음':'상태 미확인 · 변경 비활성';
+}
+function openStockMenu(event,kind,names) {
+  event.preventDefault();event.stopPropagation();
+  if(stockSending||busy||taskSending)return;
+  stockContext={kind,scope:activeStorageScope(),mapName:currentMap};
+  $('stock-name').replaceChildren();
+  for(const name of names){const option=document.createElement('option');option.value=name;option.textContent=name;$('stock-name').append(option);}
+  $('stock-result').textContent='';stockMenu.hidden=false;updateStockMenu();
+  const bounds=stockMenu.getBoundingClientRect();
+  stockMenu.style.left=`${Math.max(10,Math.min(event.clientX,window.innerWidth-bounds.width-10))}px`;
+  stockMenu.style.top=`${Math.max(10,Math.min(event.clientY,window.innerHeight-bounds.height-10))}px`;
+  $('stock-name').focus();
+}
+async function sendStock(action) {
+  updateStockMenu();
+  if(!stockContext||$(`stock-${action}`).disabled)return;
+  const context={...stockContext},name=$('stock-name').value;
+  await run(async()=>{
+    stockSending=true;updateStockMenu();$('stock-result').textContent='변경 요청 중…';
+    try {
+      await api('/api/storage/modify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sample:false,mapName:context.mapName,name,kind:context.kind,action})});
+      status(`${name} · Stock ${action==='in'?'In':'Out'} 요청이 수락되었습니다. 실제 상태를 다시 조회합니다.`);
+      stockSending=false;closeStockMenu();
+      if(context.scope===activeStorageScope())await pollStorage();
+    } catch(error) {
+      $('stock-result').textContent=error.message;status(error.message,true);
+      if(context.scope===activeStorageScope())await pollStorage();
+    } finally {stockSending=false;}
+  });
+  updateStockMenu();
+}
+$('stock-in').onclick=()=>sendStock('in');$('stock-out').onclick=()=>sendStock('out');
+$('stock-name').onchange=()=>{$('stock-result').textContent='';updateStockMenu();};
+$('stock-close').onclick=closeStockMenu;
+document.addEventListener('pointerdown',e=>{if(!stockMenu.contains(e.target))closeStockMenu();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeStockMenu();});
+window.addEventListener('resize',closeStockMenu);window.addEventListener('scroll',closeStockMenu);
