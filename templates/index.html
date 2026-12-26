@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ko">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>TMS · Tusk Management System</title><link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<aside id="settings-panel" role="dialog" aria-modal="false" aria-label="지도 설정" hidden>
+  <button id="close-settings" type="button" aria-label="설정 닫기">×</button>
+  <div class="brand"><span class="logo">T</span><div>TMS <small>TUSK MANAGEMENT SYSTEM</small></div></div>
+  <div class="section-title">CONNECTION <span id="mode">샘플 모드</span></div>
+  <form id="server-form">
+    <label>서버 IP / 호스트<input id="host" placeholder="예: 192.168.1.100" autocomplete="off"></label>
+    <button class="primary" type="submit">설정 저장 · 연결</button>
+  </form>
+  <label class="map-label">지도<select id="map-select"><option value="">서버 연결 후 선택</option></select></label>
+  <div class="row"><button id="refresh">새로고침</button><button id="demo">샘플 보기</button></div>
+  <div class="section-title">BACKGROUND MAP</div>
+  <label class="upload">＋ 지도 이미지 넣기<input id="upload" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp,.pgm,.ppm"></label>
+  <p class="hint">PNG · JPG · WebP · BMP · PGM / 최대 20MB<br>배경 지도와 배치 설정은 이 PC에 저장됩니다.</p>
+  <form id="alignment-form">
+    <label>해상도 (좌표 단위 / pixel)<input id="resolution" type="number" step="any" min="0.000001" value="0.05" required></label>
+    <div class="row"><label>원점 X<input id="originX" type="number" step="any" value="0" required></label><label>원점 Y<input id="originY" type="number" step="any" value="0" required></label></div>
+    <label>회전 (도, 반시계 방향)<input id="rotation" type="number" step="any" value="0" required></label>
+    <div class="row"><button type="submit">배경 배치 저장</button><button id="remove-bg" type="button">배경 삭제</button></div>
+  </form>
+  <p class="hint">원점은 이미지 왼쪽 아래의 지도 좌표입니다.<br>ROS 지도는 YAML의 resolution·origin 값을 입력하세요. 회전은 radian을 도로 변환합니다.</p>
+  <div class="section-title">LAYERS</div>
+  <label class="check"><input id="show-background" type="checkbox" checked> 배경 지도</label>
+  <label class="check"><input id="show-lines" type="checkbox" checked> 연결 경로</label>
+  <label class="check"><input id="show-points" type="checkbox" checked> 포인트 · 워크벤치</label>
+  <label class="check"><input id="show-labels" type="checkbox" checked> 이름 표시</label>
+  <label class="check"><input id="show-robots" type="checkbox" checked> 실시간 로봇 위치</label>
+  <div class="aside-footer">LOTHAR V5.8 API · 지도 / 작업 전송</div>
+</aside>
+<main>
+  <header><div><div class="eyebrow">TMS · TUSK MANAGEMENT SYSTEM</div><h1 id="map-title">샘플 작업장</h1></div><div class="header-actions"><span id="point-count">0 포인트</span><span id="line-count">0 경로</span><button id="fit">전체 보기 ↗</button><button id="open-settings" type="button" aria-label="설정 열기" aria-controls="settings-panel" aria-expanded="false" title="설정">⚙</button></div></header>
+  <div id="status" role="status" aria-live="polite">화면을 준비하고 있습니다.</div>
+  <div id="canvas"><svg id="scene" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="워크벤치와 연결 경로 지도"><g id="world"><g id="background-layer"></g><g id="lines-layer"></g><g id="points-layer"></g><g id="labels-layer"></g><g id="robots-layer"></g></g></svg>
+    <div class="legend"><span><i class="bench-empty"></i>빈 워크벤치</span><span><i class="bench-full"></i>화물 있음</span><span><i class="bench-unknown"></i>상태 미확인</span><span><i class="normal"></i>일반 포인트</span><span><i class="charge"></i>충전</span></div>
+    <div id="empty" hidden>표시할 포인트가 없습니다.</div>
+    <div class="zoom"><button id="zoom-in" aria-label="확대">＋</button><button id="zoom-out" aria-label="축소">−</button></div>
+    <div class="canvas-help">드래그로 이동 · 휠로 확대/축소 · 포인트 클릭으로 상세 확인</div>
+  </div>
+  <footer><span id="coordinates">X — · Y —</span><span id="storage-status" role="status">화물 상태 준비 중</span><span id="robot-status" role="status">로봇 위치 준비 중</span><span>좌표계: X → / Y ↑</span></footer>
+</main>
+<section id="detail" hidden><button id="close-detail" aria-label="상세 닫기">×</button><div class="eyebrow">POINT DETAILS</div><h2 id="detail-name"></h2><dl id="detail-values"></dl></section>
+<section id="task-panel" role="dialog" aria-modal="false" aria-labelledby="task-heading" hidden>
+  <div class="task-heading"><div><div class="eyebrow">NEW TRANSPORT TASK</div><h2 id="task-heading">Deliver Material</h2></div><button id="close-task" type="button" aria-label="작업 패널 닫기">×</button></div>
+  <p id="task-map" class="task-map"></p>
+  <form id="task-form">
+    <div class="task-card task-targets">
+      <div class="target-row"><span class="step">1</span><span class="pick-arrow">↥</span><label for="task-pick">Pick<select id="task-pick" required><option value="">워크벤치 선택</option></select></label></div>
+      <div class="target-row"><span class="step">2</span><span class="drop-arrow">↧</span><label for="task-drop">Drop<select id="task-drop" required><option value="">워크벤치 선택</option></select></label></div>
+      <p id="selection-hint" class="hint">지도에서 다음 워크벤치를 클릭하면 Drop으로 선택됩니다.</p>
+    </div>
+    <div class="task-card"><h3>Configuration</h3>
+      <label>Task Configuration<select id="task-config" required><option value="">불러오는 중…</option></select></label>
+      <button id="reload-configs" type="button" class="text-button">설정 목록 새로고침</button>
+      <label>Mode<select id="task-mode"><option value="single">Single time</option></select></label>
+      <label>Task Name / Task ID<input id="task-id" maxlength="200" required autocomplete="off"></label>
+      <p class="hint">Task Name은 API의 고유 taskId로 전송됩니다.</p>
+    </div>
+    <div id="task-result" role="status" aria-live="polite"></div>
+    <div class="task-actions"><button id="reset-task" type="button">새 작업</button><button id="send-task" class="primary" type="submit">보내기</button></div>
+    <p class="hint">첫 클릭은 Pick, 두 번째는 Drop입니다. 이후 클릭은 Drop을 변경합니다. 각 선택 상자에서도 수정할 수 있습니다.</p>
+  </form>
+</section>
+<script src="/static/app.js"></script>
+<script src="/static/robots.js"></script>
+<script src="/static/storage.js"></script>
+</body></html>

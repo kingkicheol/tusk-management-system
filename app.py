@@ -1,0 +1,287 @@
+"""TMS (Tusk Management System): robot operations powered by Lothar APIs."""
+import ipaddress
+import json
+import math
+import os
+import sqlite3
+from contextlib import closing, contextmanager
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
+
+from flask import Flask, jsonify, render_template, request, send_file
+from PIL import Image, UnidentifiedImageError
+from robot_feed import RobotFeed
+from storage_feed import StorageFeed
+
+ROOT = Path(__file__).resolve().parent
+API_SCHEME = "http"
+API_PORT = 7777
+DEFAULTS = {"host": "", "port": 7777, "scheme": "http", "timeout": 8,
+            "resolution": 0.05, "originX": 0.0, "originY": 0.0, "rotation": 0.0}
+
+
+class LotharRejected(ValueError):
+    """The upstream returned an explicit failure response."""
+
+
+def workstation_names(point):
+    storages = point.get('storageList')
+    if not isinstance(storages, list):
+        return []
+    return list(dict.fromkeys(s['name'] for s in storages if isinstance(s, dict) and isinstance(s.get('name'), str) and s['name'].strip()))
+
+
+def create_app(data_dir=None):
+    app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
+    store = Path(data_dir) if data_dir else ROOT / "instance"
+    store.mkdir(parents=True, exist_ok=True)
+    config_file, background = store / "settings.json", store / "background.png"
+    task_db = store / "tasks.sqlite3"
+
+    @contextmanager
+    def database():
+        with closing(sqlite3.connect(task_db)) as connection:
+            with connection:
+                yield connection
+
+    with database() as db:
+        db.execute('CREATE TABLE IF NOT EXISTS submissions (task_id TEXT PRIMARY KEY, payload TEXT NOT NULL, state TEXT NOT NULL, response TEXT)')
+
+    def settings():
+        return DEFAULTS | (json.loads(config_file.read_text(encoding="utf-8")) if config_file.exists() else {}) | {"scheme": API_SCHEME, "port": API_PORT}
+
+    def save(cfg):
+        temp = config_file.with_suffix(".tmp")
+        temp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        temp.replace(config_file)
+
+    def rpc(path, payload=None, cfg=None):
+        cfg = cfg or settings()
+        if not cfg["host"]:
+            raise ValueError("설정에서 Lothar 서버 IP 또는 호스트를 입력하세요.")
+        host = cfg["host"]
+        if ":" in host:
+            host = f"[{host}]"
+        url = f'{cfg["scheme"]}://{host}:{cfg["port"]}{path}'
+        headers = {"Accept": "application/json"}
+        token = os.environ.get("LOTHAR_API_TOKEN")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        body = None if payload is None else json.dumps(payload).encode()
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        # Do not follow redirects to other upstream services.
+        from urllib.request import HTTPRedirectHandler, build_opener
+        class NoRedirect(HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+        with build_opener(NoRedirect).open(Request(url, data=body, headers=headers), timeout=cfg["timeout"]) as response:
+            raw = response.read(16 * 1024 * 1024 + 1)
+        if len(raw) > 16 * 1024 * 1024:
+            raise ValueError("API 응답이 16MB를 초과했습니다.")
+        result = json.loads(raw)
+        if not isinstance(result, dict) or result.get("code") != 200:
+            error = f'Lothar 응답 오류: {result.get("msg", "code가 200이 아닙니다") if isinstance(result, dict) else "잘못된 형식"}'
+            if isinstance(result, dict) and result.get('code') is not None:
+                raise LotharRejected(error)
+            raise ValueError(error)
+        return result.get("data")
+
+    @app.errorhandler(ValueError)
+    def invalid(exc):
+        return jsonify(error=str(exc)), 400
+
+    @app.errorhandler(413)
+    def too_large(exc):
+        return jsonify(error="파일은 20MB 이하로 올려주세요."), 413
+
+    @app.errorhandler(HTTPError)
+    @app.errorhandler(URLError)
+    @app.errorhandler(TimeoutError)
+    def upstream_error(exc):
+        return jsonify(error=f"Lothar 연결 실패: {exc}"), 502
+
+    @app.get("/")
+    def index():
+        return render_template("index.html")
+
+    robot_feed = RobotFeed(settings, rpc)
+    storage_feed = StorageFeed(settings, rpc)
+
+    @app.get("/api/robots")
+    def robots():
+        return jsonify(robot_feed.read())
+
+    @app.get("/api/storage")
+    def storage_status():
+        name = request.args.get('name', '').strip()
+        if not name:
+            raise ValueError('지도를 선택하세요.')
+        return jsonify(storage_feed.read(name))
+
+    @app.route("/api/settings", methods=["GET", "POST"])
+    def configuration():
+        cfg = settings()
+        if request.method == "POST":
+            payload = request.get_json(silent=True)
+            if not isinstance(payload, dict):
+                raise ValueError("JSON 설정이 필요합니다.")
+            cfg.update({k: v for k, v in payload.items() if k in DEFAULTS and k not in ("port", "scheme")})
+            host = str(cfg["host"]).strip()
+            if host:
+                try:
+                    ipaddress.ip_address(host)
+                except ValueError:
+                    import re
+                    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host):
+                        raise ValueError("호스트에는 IP 또는 도메인만 입력하세요. HTTP와 7777 포트는 고정입니다.")
+            cfg["host"] = host
+            try:
+                for key in ("timeout", "resolution", "originX", "originY", "rotation"):
+                    cfg[key] = float(cfg[key])
+                    if not math.isfinite(cfg[key]):
+                        raise ValueError()
+                if not (0 < cfg["timeout"] <= 60 and cfg["resolution"] > 0):
+                    raise ValueError()
+            except (TypeError, ValueError, OverflowError):
+                raise ValueError("시간 제한(0~60초), 양수 해상도와 유효한 좌표를 입력하세요.")
+            save(cfg)
+        return jsonify(cfg | {"hasBackground": background.exists()})
+
+    @app.get("/api/maps")
+    def maps():
+        data = rpc("/rpc/map/name")
+        if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
+            raise ValueError("지도 이름 목록의 응답 형식을 확인하세요.")
+        return jsonify(data)
+
+    @app.get("/api/task-configs")
+    def task_configs():
+        data = rpc("/rpc/task/config")
+        if not isinstance(data, list) or not all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in data):
+            raise ValueError("작업 설정 목록의 응답 형식을 확인하세요.")
+        return jsonify(data)
+
+    @app.post("/api/tasks")
+    def create_task():
+        # Browser JSON requests must originate from this viewer.
+        origin = request.headers.get("Origin")
+        if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+            return jsonify(error="다른 사이트에서 보낸 작업 요청은 허용하지 않습니다."), 403
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict) or body.get("sample") is not False:
+            raise ValueError("실제 서버 지도를 선택한 상태에서만 작업을 전송할 수 있습니다.")
+        def field(key):
+            value = body.get(key)
+            if not isinstance(value, str) or not value.strip() or len(value) > 200:
+                raise ValueError(f"{key} 값을 입력하세요 (최대 200자).")
+            return value.strip()
+        name, pick, drop = field("mapName"), field("pick"), field("drop")
+        task_id, config_id = field("taskId"), field("configId")
+        if pick == drop:
+            raise ValueError("Pick과 Drop은 서로 다른 워크벤치를 선택하세요.")
+        if body.get("mode") != "single":
+            raise ValueError("현재는 Single time 모드만 지원합니다.")
+        cfg = settings()  # Keep the same upstream server throughout validation and dispatch.
+        payload = {"taskId": task_id, "targets": [pick, drop], "configId": config_id}
+        fingerprint = json.dumps({"host": cfg['host'], "port": cfg['port'], "scheme": cfg['scheme'], "mapName": name, **payload}, sort_keys=True)
+        with database() as db:
+            prior = db.execute('SELECT payload,state,response FROM submissions WHERE task_id=?', (task_id,)).fetchone()
+        if prior:
+            if prior[0] == fingerprint and prior[1] == 'success':
+                return jsonify(json.loads(prior[2]))
+            return jsonify(error="이 Task ID로 이미 전송을 시도했습니다. 서버의 작업 상태를 확인하세요. 같은 ID로 자동 재전송하지 않습니다."), 409
+        map_data = rpc("/rpc/map/info", {"mapName": name}, cfg)
+        if not isinstance(map_data, dict) or not isinstance(map_data.get("mapDataList"), list):
+            raise ValueError("워크벤치 검증을 위한 지도 응답이 올바르지 않습니다.")
+        workbenches = {name for p in map_data['mapDataList'] if isinstance(p, dict) and str(p.get("dataType")) == '40' for name in workstation_names(p)}
+        if pick not in workbenches or drop not in workbenches:
+            raise ValueError("선택한 지도에 없는 워크벤치 이름입니다. 포인트 ID가 아닌 storageList의 name(a1 등)이 필요합니다. 지도를 새로고침하고 다시 선택하세요.")
+        configs = rpc("/rpc/task/config", cfg=cfg)
+        if not isinstance(configs, list) or config_id not in {x.get('name') for x in configs if isinstance(x, dict)}:
+            raise ValueError("서버에 등록된 Task Configuration을 선택하세요.")
+        try:
+            with database() as db:
+                db.execute('INSERT INTO submissions VALUES (?,?,?,NULL)', (task_id, fingerprint, 'sending'))
+        except sqlite3.IntegrityError:
+            return jsonify(error="이미 전송 중이거나 처리된 Task ID입니다."), 409
+        try:
+            rpc("/rpc/task/create", payload, cfg)
+        except LotharRejected as exc:
+            with database() as db:
+                db.execute('UPDATE submissions SET state=? WHERE task_id=?', ('rejected', task_id))
+            return jsonify(error=f"Lothar가 작업 요청을 거부했습니다: {exc}", taskId=task_id), 400
+        except (ValueError, URLError, TimeoutError, OSError) as exc:
+            with database() as db:
+                db.execute('UPDATE submissions SET state=? WHERE task_id=?', ('unknown', task_id))
+            return jsonify(error=f"작업 전송 결과를 확인하지 못했습니다: {exc}. Task ID {task_id}를 Lothar에서 조회한 뒤 다음 작업을 진행하세요. 자동 재전송하지 않았습니다.", taskId=task_id), 502
+        result = {"ok": True, "taskId": task_id, "targets": [pick, drop], "configId": config_id}
+        with database() as db:
+            db.execute('UPDATE submissions SET state=?,response=? WHERE task_id=?', ('success', json.dumps(result), task_id))
+        return jsonify(result)
+
+    @app.get("/api/map")
+    def map_info():
+        name = request.args.get("name", "").strip()
+        if not name:
+            raise ValueError("지도를 선택하세요.")
+        data = rpc("/rpc/map/info", {"mapName": name})
+        if not isinstance(data, dict) or not isinstance(data.get("mapDataList"), list) or not isinstance(data.get("mapLineList"), list):
+            raise ValueError("지도 상세 응답에 mapDataList와 mapLineList가 필요합니다.")
+        return jsonify(data)
+
+    @app.route("/api/background", methods=["GET", "POST", "DELETE"])
+    def image():
+        if request.method == "POST":
+            upload = request.files.get("file")
+            if not upload:
+                raise ValueError("지도 이미지 파일을 선택하세요.")
+            try:
+                with Image.open(upload.stream) as source:
+                    if source.format not in ("PNG", "JPEG", "WEBP", "PPM", "BMP"):
+                        raise ValueError("PNG, JPG, WebP, BMP 또는 PGM 파일을 사용하세요.")
+                    if source.width * source.height > 40_000_000:
+                        raise ValueError("지도 이미지는 4천만 픽셀 이하로 올려주세요.")
+                    source.convert("RGBA").save(background.with_suffix(".tmp"), format="PNG")
+                background.with_suffix(".tmp").replace(background)
+            except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+                raise ValueError("이미지를 읽을 수 없습니다. 지원하는 지도 파일을 확인하세요.")
+            return jsonify(ok=True)
+        if request.method == "DELETE":
+            background.unlink(missing_ok=True)
+            return jsonify(ok=True)
+        if not background.exists():
+            return jsonify(error="등록된 배경 지도가 없습니다."), 404
+        return send_file(background, mimetype="image/png", max_age=0)
+
+    @app.get("/api/demo")
+    def demo():
+        points, lines = [], []
+        def point(code, x, y, kind):
+            p = dict(dataCode=code, x=x, y=y, dataType=kind)
+            if kind == 40:
+                p['storageList'] = [{'name': code.lower(), 'carrierId': '1' if sum(ord(c) for c in code)%3==0 else None}]
+            points.append(p)
+        for i in range(16):
+            point(str(500000 + i), i * 2.0, 12, 1)
+            if i:
+                lines.append(dict(lineCode=f"L{i}", nodeStart=str(499999+i), nodeEnd=str(500000+i)))
+        for area, start, rows, cols in [("A", 3, 4, 4), ("B", 18, 4, 1), ("T", 24, 4, 3)]:
+            for row in range(rows):
+                for col in range(cols):
+                    code = f"{area}{row*cols+col+1}"
+                    point(code, start+col*1.1, 2+row*1.2, 40)
+                    if row == rows-1:
+                        near = str(500000+round((start+col*1.1)/2))
+                        lines.append(dict(lineCode=f"W{code}", nodeStart=near, nodeEnd=code))
+        point("CHARGE-1", 0, 7, 10)
+        lines.append(dict(lineCode="LC", nodeStart="500000", nodeEnd="CHARGE-1"))
+        return jsonify(mapDataList=points, mapLineList=lines)
+
+    return app
+
+
+if __name__ == "__main__":
+    create_app().run(host="127.0.0.1", port=int(os.environ.get("PORT", "5000")), debug=False)
