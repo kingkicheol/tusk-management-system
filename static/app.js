@@ -109,9 +109,12 @@ function status(message, error=false) { $('status').textContent=message; $('stat
 async function api(url, options={}) {
   const response=await fetch(url,options);
   let result;
-  try { result=await response.json(); } catch { throw Error(`서버 응답을 읽을 수 없습니다 (${response.status}).`); }
+  try { result=await response.json(); } catch {
+    const error=Error(`서버 응답을 읽을 수 없습니다 (${response.status}).`);error.httpStatus=response.status;throw error;
+  }
   if(!response.ok) {
     const error=Error(result.error || `요청 실패 (${response.status})`);
+    error.httpStatus=response.status;
     error.submitted=result.submitted;error.retryable=result.retryable;
     throw error;
   }
@@ -191,6 +194,7 @@ function detail(point,element) {
   }
 }
 function render() {
+  if(typeof resetTaskOverview==='function') resetTaskOverview();
   if(typeof resetRobotLayer==='function') resetRobotLayer();
   resetTask(); $('task-panel').hidden=true;
   selected=null;$('detail').hidden=true;
@@ -338,7 +342,7 @@ function updateTaskControls() {
   $('send-task').textContent=taskSending?'전송 중…':taskFinished?'전송 완료':'보내기';
   $('reset-task').disabled=busy||taskSending;
   $('close-task').disabled=taskSending;
-  for(const id of ['task-pick','task-drop','task-id','task-config','task-mode','reload-configs'])$(id).disabled=taskSending||taskFinished||taskBlocked;
+  for(const id of ['task-pick','task-drop','task-id','task-config','task-mode'])$(id).disabled=taskSending||taskFinished||taskBlocked;
   for(const slot of ['pick','drop'])if($(`clear-task-${slot}`))$(`clear-task-${slot}`).disabled=busy||taskSending||taskFinished||taskBlocked||!$(`task-${slot}`).value;
   for(const slot of ['pick','drop'])for(const option of $(`task-${slot}`).options)option.disabled=targetKind(option.value)==='ambiguous'||(slot==='drop'?blockedTargetPair(pick,option.value):blockedTargetPair(option.value,drop));
   for(const area of document.querySelectorAll('.map-area')){
@@ -412,7 +416,6 @@ for(const slot of ['pick','drop']) {
 $('task-config').addEventListener('change',updateTaskControls);
 $('close-task').onclick=closeTaskPanel;
 $('reset-task').onclick=resetTask;
-$('reload-configs').onclick=()=>run(loadTaskConfigs);
 function toggleSettings(open,restoreFocus=true) {
   $('settings-panel').hidden=!open;
   $('open-settings').setAttribute('aria-expanded',String(open));
@@ -448,9 +451,13 @@ $('task-form').addEventListener('submit',async e=>{
     taskSending=false;document.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);updateTaskControls();if(typeof updateStockMenu==='function')updateStockMenu();
   }
 });
-run(async()=>{
+async function initializeWorkspace() {
   config=await api('/api/settings');
   for(const k of ['host','resolution','originX','originY','rotation'])$(k).value=config[k];
-  await loadBackground();await demo();
-  if(config.host) await connect();
-});
+  sample=!config.host;
+  if(typeof resetTaskOverview==='function')resetTaskOverview();
+  await loadBackground();
+  if(config.host)await connect();
+  else await demo();
+}
+run(initializeWorkspace);

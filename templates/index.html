@@ -26,11 +26,24 @@
 <main>
   <header><div><div class="eyebrow">TMS · TUSK MANAGEMENT SYSTEM</div><h1 id="map-title">샘플 작업장</h1></div><div class="header-actions"><button id="fit">전체 보기 ↗</button><button id="open-settings" type="button" aria-label="설정 열기" aria-controls="settings-panel" aria-expanded="false" title="설정">⚙</button></div></header>
   <div id="status" role="status" aria-live="polite" hidden></div>
+  <div class="workspace">
+    <section id="task-overview" class="task-overview" aria-labelledby="task-overview-heading">
+      <div class="task-overview-heading"><h2 id="task-overview-heading">태스크 현황</h2><span id="task-overview-mode"></span><button id="open-task-list" type="button" aria-label="태스크 목록 열기" title="태스크 목록" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div>
+      <p id="task-overview-state" role="status" aria-live="polite" hidden></p>
+      <div class="task-carousel" aria-label="태스크 진행 현황">
+        <section id="overview-completed-section" class="task-overview-section"><h3><span class="overview-dot completed"></span>최근 완료</h3><div id="overview-completed"><p class="task-overview-empty">불러오는 중…</p></div></section>
+        <section id="overview-running-section" class="task-overview-section task-overview-running"><h3><span class="overview-dot running"></span>진행 중 <span id="overview-running-count">0</span></h3><div id="overview-running"><p class="task-overview-empty">불러오는 중…</p></div>
+          <div id="overview-navigation" class="task-carousel-navigation" hidden><button id="overview-previous" type="button" aria-label="이전 진행 태스크" title="이전 진행 태스크">↑</button><span id="overview-position" role="status" aria-live="polite"></span><button id="overview-following" type="button" aria-label="다음 진행 태스크" title="다음 진행 태스크">↓</button></div>
+        </section>
+        <section id="overview-next-section" class="task-overview-section"><h3 title="대기 목록의 우선순위와 등록순 기준입니다. 실제 배차 순서는 로봇 조건에 따라 달라질 수 있습니다."><span class="overview-dot queued"></span>다음 대기</h3><div id="overview-next"><p class="task-overview-empty">불러오는 중…</p></div></section>
+      </div>
+    </section>
   <div id="canvas"><svg id="scene" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="워크벤치와 연결 경로 지도"><g id="world"><g id="background-layer"></g><g id="areas-layer" pointer-events="none"></g><g id="lines-layer"></g><g id="points-layer"></g><g id="labels-layer"></g><g id="robot-targets-layer"></g><g id="robots-layer"></g></g></svg>
     <div id="empty" hidden>표시할 포인트가 없습니다.</div>
     <div class="zoom"><button id="zoom-in" aria-label="확대">＋</button><button id="zoom-out" aria-label="축소">−</button></div>
   </div>
 
+  </div>
 </main>
 <div hidden aria-hidden="true">
   <span id="point-count"></span><span id="line-count"></span><span id="coordinates"></span><span id="storage-status"></span><span id="robot-status"></span>
@@ -44,18 +57,27 @@
     <input id="task-mode" type="hidden" value="single">
     <input id="task-id" type="hidden">
     <div class="task-card task-targets">
+      <div class="task-targets-toolbar"><button id="reset-task" class="reset-targets" type="button" aria-label="Pick·Drop 선택 초기화" title="선택 초기화"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-2.3 6.1M20 4v7h-7"/></svg></button></div>
       <div class="target-row"><span class="step">1</span><span class="pick-arrow">↥</span><label for="task-pick">Pick<span class="target-control"><select id="task-pick" required><option value="">대상 선택</option></select><button id="clear-task-pick" type="button" class="clear-target" aria-label="Pick 선택 취소" title="Pick 선택 취소" disabled>×</button></span></label></div>
       <div class="target-row"><span class="step">2</span><span class="drop-arrow">↧</span><label for="task-drop">Drop<span class="target-control"><select id="task-drop" required><option value="">대상 선택</option></select><button id="clear-task-drop" type="button" class="clear-target" aria-label="Drop 선택 취소" title="Drop 선택 취소" disabled>×</button></span></label></div>
     </div>
     <div class="task-card"><h3>Configuration</h3>
       <label>Task Configuration<select id="task-config" required><option value="">불러오는 중…</option></select></label>
-      <button id="reload-configs" type="button" class="text-button">설정 목록 새로고침</button>
     </div>
     <div id="task-result" role="status" aria-live="polite"></div>
-    <div class="task-actions"><button id="reset-task" type="button">새 작업</button><button id="send-task" class="primary" type="submit">보내기</button></div>
+    <div class="task-actions"><button id="send-task" class="primary" type="submit">보내기</button></div>
   </form>
 </section>
+<dialog id="task-list-dialog" aria-labelledby="task-list-heading">
+  <div class="task-list-heading"><h2 id="task-list-heading">태스크 목록</h2><button id="close-task-list" type="button" aria-label="태스크 목록 닫기">×</button></div>
+  <div class="task-list-toolbar"><div class="task-list-legend"><span><i class="task-state-dot red"></i>취소·강제완료</span><span><i class="task-state-dot blue"></i>진행 중</span><span><i class="task-state-dot green"></i>완료</span><span><i class="task-state-dot yellow"></i>대기 중</span></div><button id="refresh-task-list" type="button" aria-label="태스크 목록 새로고침" title="새로고침">↻</button></div>
+  <p id="task-list-message" role="status" aria-live="polite"></p>
+  <div id="task-list-content"></div>
+  <div class="task-list-pages"><button id="task-list-previous" type="button">이전</button><span id="task-list-page"></span><button id="task-list-next" type="button">다음</button></div>
+</dialog>
 <script src="/static/app.js"></script>
 <script src="/static/robots.js"></script>
 <script src="/static/storage.js"></script>
+<script src="/static/tasks.js"></script>
+<script src="/static/task_list.js"></script>
 </body></html>

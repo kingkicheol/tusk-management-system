@@ -8,7 +8,7 @@ Object.entries({'task-pick':'a1','task-drop':'a2','task-config':'DEF','task-id':
 const c=vm.createContext({$,document:{querySelectorAll:()=>[...elements.values()]},sample:false,currentMap:'M',busy:false,taskSending:false,taskFinished:false,taskBlocked:false,status(){}});
 vm.runInContext('function updateTaskControls(){$("send-task").disabled=taskSending||taskFinished||taskBlocked;}',c);
 vm.runInContext(source.slice(source.indexOf('async function api('),source.indexOf('async function run(')),c);
-vm.runInContext(source.slice(source.indexOf("$('task-form').addEventListener('submit'"),source.indexOf('\nrun(async()=>{')),c);
+vm.runInContext(source.slice(source.indexOf("$('task-form').addEventListener('submit'"),source.indexOf('\nasync function initializeWorkspace()')),c);
 const event={preventDefault(){}};
 const reset=()=>{c.taskSending=c.taskFinished=c.taskBlocked=false;$('send-task').disabled=false;};
 const response=(ok,data)=>({ok,status:ok?200:400,json:async()=>data});

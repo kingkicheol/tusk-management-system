@@ -1,6 +1,6 @@
 # TAR 하나로 오프라인 배포
 
-인터넷이 되는 Docker PC에서 `tms-v1.0.0-linux-amd64.tar` 하나를 만듭니다. 서버로 이 파일만 옮겨 압축을 풀고 `install.sh`를 실행하면 됩니다. 서버에는 Docker Engine과 Docker Compose 플러그인이 설치되어 있어야 합니다. 현재 서버에는 이미 다른 컨테이너가 실행 중이므로 기존 Docker를 사용합니다.
+인터넷이 되는 Docker PC에서 `tms-v1.1.0-linux-amd64.tar` 하나를 만듭니다. 서버로 이 파일만 옮겨 압축을 풀고 `install.sh`를 실행하면 됩니다. 서버에는 Docker Engine과 Docker Compose 플러그인이 설치되어 있어야 합니다. 현재 서버에는 이미 다른 컨테이너가 실행 중이므로 기존 Docker를 사용합니다.
 
 ## 1. 서버 플랫폼 확인
 
@@ -22,10 +22,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Export-Offline.ps1 -Platform 
 
 스크립트가 이미지 빌드, 플랫폼 확인, 이미지 내보내기, 설정·설치 스크립트 복사, SHA256 체크섬 생성, 최종 TAR 포장을 수행합니다. Windows의 Git 설정과 관계없이 설치 스크립트는 Linux용 LF 줄바꿈으로 묶습니다. 실행 정책 우회는 해당 PowerShell 프로세스에만 적용됩니다.
 
-현재 v1.0.0의 완료 결과는 아래 파일 하나입니다. 이후에는 VERSION 값에 따라 파일명의 버전이 바뀝니다. Docker 이미지도 같은 버전 태그를 사용하며, TAR에 VERSION과 패치노트를 함께 포함합니다.
+현재 v1.1.0의 완료 결과는 아래 파일 하나입니다. 이후에는 VERSION 값에 따라 파일명의 버전이 바뀝니다. Docker 이미지도 같은 버전 태그를 사용하며, TAR에 VERSION과 패치노트를 함께 포함합니다.
 
 ```text
-offline-package/tms-v1.0.0-linux-amd64.tar
+offline-package/tms-v1.1.0-linux-amd64.tar
 ```
 
 압축 안의 구성:
@@ -50,7 +50,7 @@ Python·패키지·TMS 코드는 `tms-image.tar` 안에 모두 포함됩니다. 
 USB나 SFTP로 TAR을 Ubuntu의 `/home/tusk/apps/`에 복사합니다. PC에서 서버로 SSH 연결이 된다면 PowerShell에서 아래처럼 전송할 수도 있습니다. `서버IP`는 실제 주소로 바꾸세요.
 
 ```powershell
-scp .\offline-package\tms-v1.0.0-linux-amd64.tar tusk@서버IP:/home/tusk/apps/
+scp .\offline-package\tms-v1.1.0-linux-amd64.tar tusk@서버IP:/home/tusk/apps/
 ```
 
 서버에 인터넷이 없어도 PC와 서버 사이의 사내망 연결은 사용할 수 있습니다.
@@ -59,7 +59,7 @@ scp .\offline-package\tms-v1.0.0-linux-amd64.tar tusk@서버IP:/home/tusk/apps/
 
 ```bash
 cd ~/apps
-tar -xf tms-v1.0.0-linux-amd64.tar
+tar -xf tms-v1.1.0-linux-amd64.tar
 cd tms-deploy
 sudo bash install.sh
 ```
@@ -109,7 +109,7 @@ sudo docker compose start tms
 
 ```bash
 cd ~/apps
-tar -xf tms-v1.0.0-linux-amd64.tar
+tar -xf tms-v1.1.0-linux-amd64.tar
 cd tms-deploy
 sudo bash install.sh
 ```

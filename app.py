@@ -21,6 +21,8 @@ from area_stock import area_workbenches
 from slam_import import decode_slam_zip
 from map_image import transparent_slam
 from delivery_validation import validate_delivery
+from task_overview import TaskOverview
+from task_control import TaskControl, CancelError
 
 ROOT = Path(__file__).resolve().parent
 API_SCHEME = "http"
@@ -93,6 +95,8 @@ def create_app(data_dir=None):
         if len(raw) > 16 * 1024 * 1024:
             raise ValueError("API 응답이 16MB를 초과했습니다.")
         result = json.loads(raw)
+        if path == '/task/taskLothar/data' and isinstance(result, dict) and 'code' not in result and isinstance(result.get('content'), list):
+            return result['content']
         if not isinstance(result, dict) or result.get("code") != 200:
             error = f'Lothar 응답 오류: {result.get("msg", "code가 200이 아닙니다") if isinstance(result, dict) else "잘못된 형식"}'
             if isinstance(result, dict) and result.get('code') is not None:
@@ -121,6 +125,35 @@ def create_app(data_dir=None):
     robot_feed = RobotFeed(settings, rpc)
     storage_feed = StorageFeed(settings, rpc)
     task_targets = TaskTargets(settings, rpc)
+    task_overview = TaskOverview(settings, rpc)
+    task_control = TaskControl(settings, rpc, task_db, LotharRejected)
+
+    @app.get('/api/task-overview')
+    def task_status_overview():
+        return jsonify(task_overview.read())
+
+    @app.get('/api/task-list')
+    def task_list():
+        try:
+            page = int(request.args.get('page', '1'))
+        except ValueError:
+            raise ValueError('페이지가 올바르지 않습니다.')
+        return jsonify(task_control.decorate(task_overview.list_page(None, page)))
+
+    @app.post('/api/task-cancel')
+    def cancel_task():
+        body = request.get_json(silent=True)
+        ident = body.get('taskId') if isinstance(body, dict) else None
+        if not isinstance(ident, str) or not ident.strip() or len(ident) > 200:
+            return jsonify(error='태스크 ID가 올바르지 않습니다.', submitted=False), 400
+        try:
+            result = task_control.cancel(ident)
+        except CancelError as exc:
+            return jsonify(error=str(exc), submitted=exc.submitted), 409
+        with task_overview.lock:
+            task_overview.list_cache.clear()
+            task_overview.next_read = 0
+        return jsonify(result)
 
     @app.get("/api/robots")
     def robots():
