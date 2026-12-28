@@ -21,3 +21,5 @@ body{display:block}main{width:100%;height:100dvh}#settings-panel{position:fixed;
 .robot-selection-frame{fill:none;stroke:#238bf1;stroke-width:.15;vector-effect:none}.point.bench-unknown-point{fill:#dceaf0;stroke:#9baab7;stroke-width:2px;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
 /* Keep frames light at the reduced symbol size. */
 .point.bench-empty-point,.point.bench-full-point{stroke-width:1.6px}.point.bench-unknown-point{stroke-width:1.4px}
+/* One continuous canvas; transparent SLAM pixels reveal the same grid everywhere. */
+#canvas{background-color:#fff;background-image:radial-gradient(#cfd8de .7px,transparent .7px);background-size:18px 18px}#background-layer image{image-rendering:auto}

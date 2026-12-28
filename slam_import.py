@@ -5,6 +5,7 @@ import re
 import zipfile
 
 from PIL import Image
+from map_image import transparent_slam
 
 MAX_UNPACKED = 64 * 1024 * 1024
 MAX_PIXELS = 16_000_000
@@ -58,8 +59,11 @@ def decode_slam_zip(raw):
             raise ValueError('지도 격자는 0~255 정수여야 합니다.') from exc
         pixels[row*width:(row+1)*width] = bytes(255-v for v in numbers)
     # h_dt rows grow toward +Y. PNG rows grow downwards, so flip before rendering.
-    image = Image.frombytes('L', (width, height), bytes(pixels)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-    # h_dt and occupied_cell/line_dt use the map-local frame. ori is preserved as
-    # source metadata; applying it again would shift this grid away from its features.
-    return image, dict(resolution=resolution, originX=0.0, originY=0.0, rotation=0.0,
-                       width=width, height=height, sourceOrigin=list(map(int, origin.groups())), source='tusk-inflation-zip')
+    with Image.frombytes('L', (width, height), bytes(pixels)) as grid:
+        with grid.transpose(Image.Transpose.FLIP_TOP_BOTTOM) as flipped:
+            image = transparent_slam(flipped)
+    # Source origin is in mm; manual offsets remain independent, in metres.
+    source_origin = list(map(int, origin.groups()))
+    return image, dict(resolution=resolution, baseOriginX=source_origin[0]/1000,
+                       baseOriginY=source_origin[1]/1000, originX=0.0, originY=0.0, rotation=0.0,
+                       width=width, height=height, sourceOrigin=source_origin, source='tusk-inflation-zip')

@@ -19,12 +19,14 @@ from storage_feed import StorageFeed
 from task_targets import TaskTargets
 from area_stock import area_workbenches
 from slam_import import decode_slam_zip
+from map_image import transparent_slam
 
 ROOT = Path(__file__).resolve().parent
 API_SCHEME = "http"
 API_PORT = 7777
 DEFAULTS = {"host": "", "port": 7777, "scheme": "http", "timeout": 8,
-            "resolution": 0.05, "originX": 0.0, "originY": 0.0, "rotation": 0.0}
+            "resolution": 0.05, "baseOriginX": 0.0, "baseOriginY": 0.0,
+            "originX": 0.0, "originY": 0.0, "rotation": 0.0}
 
 
 class LotharRejected(ValueError):
@@ -198,7 +200,7 @@ def create_app(data_dir=None):
             payload = request.get_json(silent=True)
             if not isinstance(payload, dict):
                 raise ValueError("JSON 설정이 필요합니다.")
-            cfg.update({k: v for k, v in payload.items() if k in DEFAULTS and k not in ("port", "scheme")})
+            cfg.update({k: v for k, v in payload.items() if k in DEFAULTS and k not in ("port", "scheme", "baseOriginX", "baseOriginY")})
             host = str(cfg["host"]).strip()
             if host:
                 try:
@@ -322,7 +324,7 @@ def create_app(data_dir=None):
                 finally:
                     converted.close()
                 cfg = settings()
-                cfg.update({k: metadata[k] for k in ('resolution','originX','originY','rotation')})
+                cfg.update({k: metadata[k] for k in ('resolution','baseOriginX','baseOriginY','originX','originY','rotation')})
                 save(cfg)
                 background.with_suffix('.tmp').replace(background)
                 return jsonify(ok=True, settings=cfg | {'hasBackground': True}, mapInfo=metadata)
@@ -332,17 +334,30 @@ def create_app(data_dir=None):
                         raise ValueError("PNG, JPG, WebP, BMP 또는 PGM 파일을 사용하세요.")
                     if source.width * source.height > 40_000_000:
                         raise ValueError("지도 이미지는 4천만 픽셀 이하로 올려주세요.")
-                    source.convert("RGBA").save(background.with_suffix(".tmp"), format="PNG")
+                    with transparent_slam(source) as overlay:
+                        overlay.save(background.with_suffix(".tmp"), format="PNG")
                 background.with_suffix(".tmp").replace(background)
+                cfg = settings()
+                cfg.update(baseOriginX=0.0, baseOriginY=0.0)
+                save(cfg)
             except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
                 raise ValueError("이미지를 읽을 수 없습니다. 지원하는 지도 파일을 확인하세요.")
-            return jsonify(ok=True)
+            return jsonify(ok=True, settings=cfg | {'hasBackground': True})
         if request.method == "DELETE":
             background.unlink(missing_ok=True)
+            cfg = settings()
+            cfg.update(baseOriginX=0.0, baseOriginY=0.0)
+            save(cfg)
             return jsonify(ok=True)
         if not background.exists():
             return jsonify(error="등록된 배경 지도가 없습니다."), 404
-        return send_file(background, mimetype="image/png", max_age=0)
+        # Also render backgrounds uploaded before transparent ZIP support.
+        with Image.open(background) as source:
+            with transparent_slam(source) as overlay:
+                output = io.BytesIO()
+                overlay.save(output, format='PNG')
+        output.seek(0)
+        return send_file(output, mimetype="image/png", max_age=0)
 
     @app.get("/api/demo")
     def demo():

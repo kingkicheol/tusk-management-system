@@ -24,12 +24,14 @@ class SlamImportTests(unittest.TestCase):
         image,metadata=decode_slam_zip(archive(MAP))
         with image:
             self.assertEqual(image.size,(2,2))
-            self.assertEqual(image.getpixel((0,0)),155)
-            self.assertEqual(image.getpixel((1,0)),255)
-            self.assertEqual(image.getpixel((0,1)),255)
-            self.assertEqual(image.getpixel((1,1)),1)
+            self.assertEqual(image.mode,'RGBA')
+            self.assertEqual(image.getpixel((0,0)),(0,0,0,100))
+            self.assertEqual(image.getpixel((1,0)),(0,0,0,0))
+            self.assertEqual(image.getpixel((0,1)),(0,0,0,0))
+            self.assertEqual(image.getpixel((1,1)),(0,0,0,254))
         self.assertEqual(metadata['resolution'],.04)
         self.assertEqual(metadata['sourceOrigin'],[-7467,4031])
+        self.assertEqual((metadata['baseOriginX'],metadata['baseOriginY']),(-7.467,4.031))
         self.assertEqual((metadata['originX'],metadata['originY']),(0,0))
 
     def test_malformed_maps_and_oversize_data_rejected(self):
@@ -48,6 +50,12 @@ class SlamImportTests(unittest.TestCase):
             self.assertEqual(result.json['settings']['host'],'example.local')
             self.assertEqual(result.json['settings']['resolution'],.04)
             self.assertEqual(client.get('/api/settings').json['originX'],0)
+            self.assertEqual(client.get('/api/settings').json['originY'],0)
+            self.assertEqual(result.json['settings']['baseOriginX'],-7.467)
+            self.assertEqual(result.json['settings']['baseOriginY'],4.031)
+            edited=client.post('/api/settings',json={'originX':1.5,'originY':-2,'baseOriginX':999}).json
+            self.assertEqual((edited['originX'],edited['originY']),(1.5,-2))
+            self.assertEqual((edited['baseOriginX'],edited['baseOriginY']),(-7.467,4.031))
             with client.get('/api/background') as response:
                 original=response.data
                 with Image.open(io.BytesIO(original)) as image:self.assertEqual(image.size,(2,2))
@@ -55,6 +63,22 @@ class SlamImportTests(unittest.TestCase):
             self.assertEqual(invalid.status_code,400)
             with client.get('/api/background') as response:self.assertEqual(response.data,original)
             self.assertEqual(client.get('/api/settings').json['resolution'],.04)
+
+    def test_source_origin_cleared_when_replacing_with_plain_image_or_deleting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            client=create_app(directory).test_client()
+            def upload_zip():
+                client.post('/api/background',data={'file':(io.BytesIO(archive(MAP)),'map.zip')})
+            upload_zip()
+            buffer=io.BytesIO()
+            with Image.new('RGB',(2,2),'white') as image:image.save(buffer,format='PNG')
+            result=client.post('/api/background',data={'file':(io.BytesIO(buffer.getvalue()),'map.png')})
+            self.assertEqual(result.status_code,200)
+            self.assertEqual((result.json['settings']['baseOriginX'],result.json['settings']['baseOriginY']),(0,0))
+            upload_zip()
+            client.delete('/api/background')
+            cfg=client.get('/api/settings').json
+            self.assertEqual((cfg['baseOriginX'],cfg['baseOriginY']),(0,0))
 
     def test_ui_removed_panels_keep_runtime_nodes_hidden(self):
         with tempfile.TemporaryDirectory() as directory:

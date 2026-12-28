@@ -17,7 +17,7 @@
   <p class="hint">SLAM ZIP · PNG · JPG · PGM / 최대 20MB<br>배경 지도와 배치 설정은 이 PC에 저장됩니다.</p>
   <form id="alignment-form">
     <label>해상도 (좌표 단위 / pixel)<input id="resolution" type="number" step="any" min="0.000001" value="0.05" required></label>
-    <div class="row"><label>원점 X<input id="originX" type="number" step="any" value="0" required></label><label>원점 Y<input id="originY" type="number" step="any" value="0" required></label></div>
+    <div class="row"><label>추가 보정 X (m)<input id="originX" type="number" step="any" value="0" required></label><label>추가 보정 Y (m)<input id="originY" type="number" step="any" value="0" required></label></div>
     <label>회전 (도, 반시계 방향)<input id="rotation" type="number" step="any" value="0" required></label>
     <div class="row"><button type="submit">배경 배치 저장</button><button id="remove-bg" type="button">배경 삭제</button></div>
   </form>

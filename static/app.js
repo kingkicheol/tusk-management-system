@@ -28,8 +28,32 @@ function workbenchScale(point,stations) {
   }
   return side/1.7;
 }
-function chargerSymbol(point) {
-  const group=svg('g',{class:'charger-marker',transform:`translate(${point.x} ${-point.y}) scale(.65)`});
+function chargerAngle(point,lines,byId) {
+  const candidates=[];
+  for(const line of lines) {
+    if(line.isDelete===true)continue;
+    const incoming=String(line.nodeEnd)===point.dataCode,outgoing=String(line.nodeStart)===point.dataCode;
+    if(!incoming&&!outgoing)continue;
+    const neighbour=byId.get(String(incoming?line.nodeStart:line.nodeEnd));
+    if(!neighbour||neighbour.dataType===10)continue;
+    let tangent=neighbour;
+    if(Array.isArray(line.controlPoints)) {
+      const controls=incoming?[...line.controlPoints].reverse():line.controlPoints;
+      const control=controls.find(p=>p&&['x','y'].every(k=>p[k]!==null&&p[k]!==''&&typeof p[k]!=='boolean'&&Number.isFinite(Number(p[k])))&&Math.hypot(Number(p.x)-point.x,Number(p.y)-point.y)>1e-6);
+      if(control)tangent={x:Number(control.x),y:Number(control.y)};
+    }
+    const dx=tangent.x-point.x,dy=tangent.y-point.y;
+    if(Math.hypot(dx,dy)<1e-6)continue;
+    candidates.push({incoming,dx,dy,distance:Math.hypot(neighbour.x-point.x,neighbour.y-point.y)});
+  }
+  candidates.sort((a,b)=>Number(b.incoming)-Number(a.incoming)||a.distance-b.distance);
+  if(!candidates.length)return 0;
+  const {dx,dy}=candidates[0];
+  return ((Math.atan2(-dy,dx)*180/Math.PI+90)%180+180)%180;
+}
+function chargerSymbol(point,lines=[],byId=new Map()) {
+  const angle=chargerAngle(point,lines,byId);
+  const group=svg('g',{class:'charger-marker',transform:`translate(${point.x} ${-point.y}) rotate(${angle}) scale(.65)`});
   svg('rect',{x:-1.1,y:-.43,width:2.2,height:.86,rx:.08,class:'charger-base'},group);
   svg('circle',{cx:0,cy:0,r:.33,class:'charger-disc'},group);
   svg('path',{d:'M -.12 -.12 V -.24 M .12 -.12 V -.24 M -.17 -.1 H .17 V .04 Q .17 .19 0 .19 Q -.17 .19 -.17 .04 Z M 0 .19 V .28',class:'charger-plug'},group);
@@ -107,11 +131,15 @@ function worldPosition(event) {
   const p=$('scene').createSVGPoint(); p.x=event.clientX;p.y=event.clientY;
   return p.matrixTransform($('scene').getScreenCTM().inverse());
 }
+function backgroundOrigin() {
+  return {x:(config.baseOriginX||0)+config.originX,y:(config.baseOriginY||0)+config.originY};
+}
 function backgroundCorners() {
   if(!imageSize) return [];
   const w=imageSize.w*config.resolution,h=imageSize.h*config.resolution;
   const a=config.rotation*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
-  return [[0,0],[w,0],[w,h],[0,h]].map(([x,y])=>({x:config.originX+x*c-y*s,y:-(config.originY+x*s+y*c)}));
+  const origin=backgroundOrigin();
+  return [[0,0],[w,0],[w,h],[0,h]].map(([x,y])=>({x:origin.x+x*c-y*s,y:-(origin.y+x*s+y*c)}));
 }
 function fit() {
   const ext=points.map(p=>({x:p.x,y:-p.y}));
@@ -128,7 +156,8 @@ function fit() {
 function renderBackground() {
   const layer=$('background-layer');layer.replaceChildren();
   if(imageSize) {
-    const group=svg('g',{transform:`translate(${config.originX} ${-config.originY}) rotate(${-config.rotation})`},layer);
+    const origin=backgroundOrigin();
+    const group=svg('g',{transform:`translate(${origin.x} ${-origin.y}) rotate(${-config.rotation})`},layer);
     svg('image',{href:`/api/background?v=${imageSize.version}`,x:0,y:-imageSize.h*config.resolution,width:imageSize.w*config.resolution,height:imageSize.h*config.resolution,preserveAspectRatio:'none'},group);
   }
   layers();
@@ -182,7 +211,7 @@ function render() {
     const symbolUnit=p.dataType===40?p.symbolUnit:unit;
     const station=[10,40,41,42].includes(p.dataType);
     const fill=({10:'#eab458',40:'#21b39e',41:'#9b8ed0',42:'#6590d5'})[p.dataType]||'#93a5b5';
-    const shape=p.dataType===10?chargerSymbol(p):station?svg('rect',{x:p.x-symbolUnit*.85,y:-p.y-symbolUnit*.85,width:symbolUnit*1.7,height:symbolUnit*1.7,rx:symbolUnit*.12}):svg('circle',{cx:p.x,cy:-p.y,r:unit*.35});
+    const shape=p.dataType===10?chargerSymbol(p,data.mapLineList,byId):station?svg('rect',{x:p.x-symbolUnit*.85,y:-p.y-symbolUnit*.85,width:symbolUnit*1.7,height:symbolUnit*1.7,rx:symbolUnit*.12}):svg('circle',{cx:p.x,cy:-p.y,r:unit*.35});
     for(const [k,v] of Object.entries({fill,stroke:station?'#ffffff':'#eef2f4','stroke-width':unit*.12,class:p.dataType===10?'point charger-marker':'point','data-code':p.dataCode,tabindex:0,role:'button','aria-label':`${pointName(p)} ${TYPES[p.dataType]||'포인트'}`})) shape.setAttribute(k,v);
     if(![1,50].includes(p.dataType)) {
       const title=svg('title',{},shape);title.textContent=`${pointName(p)} · ID: ${p.dataCode} · (${p.x}, ${p.y})`;
