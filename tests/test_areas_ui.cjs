@@ -19,6 +19,8 @@ const layer=elements.get('areas-layer'),group=layer.children[0];
 assert.equal(elements.get('world').children[0],layer,'Area layer must stay below paths and points');
 assert.equal(group.children[0].attrs.points,'1,-2 5,-2 5,-6 1,-6 1,-2','Map Y axis must match points');
 assert.equal(group.children[1].textContent,'area_a');
+assert.ok(group.children[1].attrs.y < -6,'Area name must be outside and above the top border');
+assert.ok(group.children[1].attrs.x >= 1 && group.children[1].attrs.x < 2,'Area name stays aligned to the left border');
 assert.equal(group.attrs['pointer-events'],'all','Area polygon must accept clicks');
 assert.equal(group.attrs.role,'button');
 run(`data={mapAreaList:[{vertices:[{x:0,y:0},{x:null,y:1},{x:2,y:2}]},{vertices:[{x:0,y:0},{x:1,y:1},{x:2,y:2}]}]};renderAreas(1);`);

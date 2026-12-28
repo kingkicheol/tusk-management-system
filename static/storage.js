@@ -112,12 +112,12 @@ function updateStockMenu() {
   if(!stockContext)return;
   const name=$('stock-name').value,known=!storageError&&Date.now()-storageStamp<=12000;
   const state=known?cargoState(storageStates.get(name)):'unknown';
-  const locked=busy||taskSending||stockSending||sample||!name||stockContext.scope!==activeStorageScope();
+  const locked=busy||taskSending||stockSending||sample||!name||stockContext.incomplete||stockContext.scope!==activeStorageScope();
   $('stock-in').disabled=locked||(stockContext.kind==='workbench'&&state!=='empty')||(stockContext.kind==='area'&&!known);
   $('stock-out').disabled=locked||(stockContext.kind==='workbench'&&state!=='full')||(stockContext.kind==='area'&&!known);
   $('stock-name').disabled=stockSending;$('stock-close').disabled=stockSending;
   $('stock-heading').textContent=stockContext.kind==='area'?'Area · 전체 화물 변경':'Workbench · 화물 변경';
-  $('stock-scope').textContent=sample?'샘플 모드 · 실제 변경 비활성':!known?'상태 수신 대기 · 변경 비활성':stockContext.kind==='area'?'영역 안 워크벤치 전체에 변경을 요청합니다.':state==='full'?'현재 화물 있음':state==='empty'?'현재 비어 있음':'상태 미확인 · 변경 비활성';
+  $('stock-scope').textContent=sample?'샘플 모드 · 실제 변경 비활성':stockContext.incomplete?'일부 처리 결과를 확인하세요. 자동 재전송하지 않습니다.':!known?'상태 수신 대기 · 변경 비활성':stockContext.kind==='area'?'영역 안 워크벤치마다 한 번씩 순서대로 변경합니다.':state==='full'?'현재 화물 있음':state==='empty'?'현재 비어 있음':'상태 미확인 · 변경 비활성';
 }
 function openStockMenu(event,kind,names) {
   event.preventDefault();event.stopPropagation();
@@ -138,11 +138,18 @@ async function sendStock(action) {
   await run(async()=>{
     stockSending=true;updateStockMenu();$('stock-result').textContent='변경 요청 중…';
     try {
-      await api('/api/storage/modify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sample:false,mapName:context.mapName,name,kind:context.kind,action})});
-      status(`${name} · Stock ${action==='in'?'In':'Out'} 요청이 수락되었습니다. 실제 상태를 다시 조회합니다.`);
+      const result=await api('/api/storage/modify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sample:false,mapName:context.mapName,name,kind:context.kind,action})});
+      if(!result.ok) {
+        if(stockContext)stockContext.incomplete=true;
+        $('stock-result').textContent=result.message||result.error;status(result.message||result.error,true);
+        if(context.scope===activeStorageScope())await pollStorage();
+        return;
+      }
+      status(`${result.message} · 실제 상태를 다시 조회합니다.`);
       stockSending=false;closeStockMenu();
       if(context.scope===activeStorageScope())await pollStorage();
     } catch(error) {
+      if(stockContext)stockContext.incomplete=true;
       $('stock-result').textContent=error.message;status(error.message,true);
       if(context.scope===activeStorageScope())await pollStorage();
     } finally {stockSending=false;}

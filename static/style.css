@@ -19,3 +19,5 @@ body{display:block}main{width:100%;height:100dvh}#settings-panel{position:fixed;
 .robot-selection-frame{display:none;fill:#2489ed;fill-opacity:.045;stroke:#238bf1;stroke-width:2px;vector-effect:non-scaling-stroke}.robot-selected .robot-selection-frame{display:block}.robot-fault .robot-brackets{display:block;stroke:#ef4747}.robot-fault.stale .robot-brackets{stroke:#ef4747;opacity:.5}
 /* Selection uses the exact robot-status bounds and map-unit stroke thickness. */
 .robot-selection-frame{fill:none;stroke:#238bf1;stroke-width:.15;vector-effect:none}.point.bench-unknown-point{fill:#dceaf0;stroke:#9baab7;stroke-width:2px;stroke-dasharray:3 3;vector-effect:non-scaling-stroke}
+/* Keep frames light at the reduced symbol size. */
+.point.bench-empty-point,.point.bench-full-point{stroke-width:1.6px}.point.bench-unknown-point{stroke-width:1.4px}

@@ -94,7 +94,7 @@ function drawRobots(now) {
   let moving=false;
   for(const model of robotModels.values()) {
     const pose=robotPose(model,now);
-    model.root.setAttribute('transform',`translate(${pose.x} ${-pose.y})`);
+    model.root.setAttribute('transform',`translate(${pose.x} ${-pose.y}) scale(.42)`);
     model.body.setAttribute('transform',`rotate(${-pose.theta})`);
     const target=robotTarget(model);
     model.line.style.display=target?'':'none';

@@ -5,6 +5,8 @@ import math
 import os
 import sqlite3
 import time
+import zipfile
+import io
 from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -15,6 +17,8 @@ from PIL import Image, UnidentifiedImageError
 from robot_feed import RobotFeed
 from storage_feed import StorageFeed
 from task_targets import TaskTargets
+from area_stock import area_workbenches
+from slam_import import decode_slam_zip
 
 ROOT = Path(__file__).resolve().parent
 API_SCHEME = "http"
@@ -157,18 +161,35 @@ def create_app(data_dir=None):
             raise ValueError('선택한 지도에 없는 대상입니다. ID 대신 대상 이름을 사용하세요.')
         if name in areas & workbenches:
             raise ValueError('Area와 워크벤치 이름이 중복되어 변경할 수 없습니다.')
-        # Area names are intentionally passed through as requested; never fan out on rejection.
-        payload = [{'name': name, 'carrierId': '1' if action == 'in' else None}]
-        try:
-            rpc('/rpc/storage/modify', payload, cfg)
-        except LotharRejected as exc:
-            storage_feed.invalidate(map_name)
-            return jsonify(error=f'Lothar가 화물 상태 변경을 거부했습니다: {exc}'), 400
-        except (ValueError, URLError, TimeoutError, OSError) as exc:
-            storage_feed.invalidate(map_name)
-            return jsonify(error=f'변경 결과를 확인하지 못했습니다: {exc}. 실제 화물 상태를 새로 조회한 뒤 확인하세요. 자동 재전송하지 않았습니다.'), 502
+        targets = area_workbenches(map_data, name, rpc, cfg) if kind == 'area' else [name]
+        succeeded, failed, uncertain, pending = [], [], [], []
+        for index, target in enumerate(targets):
+            payload = [{'name': target, 'carrierId': '1' if action == 'in' else None}]
+            try:
+                rpc('/rpc/storage/modify', payload, cfg)
+                succeeded.append(target)
+            except LotharRejected as exc:
+                failed.append(dict(name=target, error=str(exc)))
+            except (ValueError, URLError, TimeoutError, OSError) as exc:
+                uncertain.append(dict(name=target, error=str(exc)))
+                pending = targets[index+1:]
+                break
         storage_feed.invalidate(map_name)
-        return jsonify(ok=True, name=name, kind=kind, action=action)
+        ok = not (failed or uncertain)
+        message = f'{name} · 전체 {len(targets)}개 중 성공 {len(succeeded)}개'
+        if failed:
+            message += ' · 거부: '+', '.join(item['name'] for item in failed)
+        if uncertain:
+            message += ' · 결과 미확인: '+', '.join(item['name'] for item in uncertain)
+        if pending:
+            message += ' · 미전송: '+', '.join(pending)
+        if not ok:
+            message += '. 실제 상태를 다시 확인하세요. 자동 재전송하지 않았습니다.'
+        result = dict(ok=ok, name=name, kind=kind, action=action, total=len(targets), succeeded=succeeded, failed=failed, uncertain=uncertain, pending=pending, message=message)
+        if not ok:
+            result['error'] = message
+            return jsonify(result), 207 if succeeded else 502 if uncertain else 400
+        return jsonify(result)
 
     @app.route("/api/settings", methods=["GET", "POST"])
     def configuration():
@@ -293,8 +314,20 @@ def create_app(data_dir=None):
             upload = request.files.get("file")
             if not upload:
                 raise ValueError("지도 이미지 파일을 선택하세요.")
+            raw = upload.read()
+            if upload.filename.lower().endswith('.zip') or zipfile.is_zipfile(io.BytesIO(raw)):
+                converted, metadata = decode_slam_zip(raw)
+                try:
+                    converted.save(background.with_suffix('.tmp'), format='PNG')
+                finally:
+                    converted.close()
+                cfg = settings()
+                cfg.update({k: metadata[k] for k in ('resolution','originX','originY','rotation')})
+                save(cfg)
+                background.with_suffix('.tmp').replace(background)
+                return jsonify(ok=True, settings=cfg | {'hasBackground': True}, mapInfo=metadata)
             try:
-                with Image.open(upload.stream) as source:
+                with Image.open(io.BytesIO(raw)) as source:
                     if source.format not in ("PNG", "JPEG", "WEBP", "PPM", "BMP"):
                         raise ValueError("PNG, JPG, WebP, BMP 또는 PGM 파일을 사용하세요.")
                     if source.width * source.height > 40_000_000:

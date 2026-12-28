@@ -1,0 +1,15 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const source=fs.readFileSync('static/app.js','utf8');
+const c=vm.createContext({a:{x:1,y:2},b:{x:5,y:8}});
+vm.runInContext(source.slice(source.indexOf('function mapLineGeometry('),source.indexOf('function areaLayer(')),c);
+const run=code=>vm.runInContext(code,c);
+assert.equal(run('mapLineGeometry({},a,b).d'),'M 1 -2 L 5 -8');
+assert.equal(run('mapLineGeometry({controlPoints:[]},a,b).curved'),false);
+assert.equal(run('mapLineGeometry({controlPoints:[{x:1,y:4},{x:5,y:6}]},a,b).d'),'M 1 -2 C 1 -4 5 -6 5 -8');
+assert.equal(run('mapLineGeometry({controlPoints:[{x:3,y:6}]},a,b).d'),'M 1 -2 Q 3 -6 5 -8');
+assert.equal(run('mapLineGeometry({controlPoints:[{x:5,y:6},{x:1,y:4}]},b,a).d'),'M 5 -8 C 5 -6 1 -4 1 -2','Reverse paths must retain their own control order');
+assert.equal(run('mapLineGeometry({controlPoints:[{x:null,y:3}]},a,b).invalid'),true);
+assert.equal(run('mapLineGeometry({controlPoints:[{x:"NaN",y:3}]},a,b).invalid'),true);
+assert.equal(run('mapLineGeometry({controlPoints:"invalid"},a,b).curved'),false);
+assert.equal(run('mapLineGeometry({controlPoints:[{x:null,y:3}]},a,b).d'),'M 1 -2 L 5 -8');
+console.log('Map curves: straight, cubic/quadratic, reversed geometry and invalid controls passed.');

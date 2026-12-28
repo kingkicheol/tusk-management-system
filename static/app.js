@@ -19,21 +19,30 @@ function targetKind(name) {
 }
 function blockedTargetPair(pick,drop) { return targetKind(pick)==='area'&&targetKind(drop)==='workbench'; }
 function workbenchScale(point,stations) {
-  // Match the 1.3m robot body; cap each square at 90% of its closest neighbour gap.
-  let side=1.35;
+  // Reference layout: symbols occupy about 62% of the nearest grid spacing.
+  let side=1;
   for(const other of stations) {
     if(other===point)continue;
     const gap=Math.max(Math.abs(point.x-other.x),Math.abs(point.y-other.y));
-    if(gap>1e-6)side=Math.min(side,gap*.9);
+    if(gap>1e-6)side=Math.min(side,gap*.62);
   }
   return side/1.7;
 }
 function chargerSymbol(point) {
-  const group=svg('g',{class:'charger-marker',transform:`translate(${point.x} ${-point.y})`});
+  const group=svg('g',{class:'charger-marker',transform:`translate(${point.x} ${-point.y}) scale(.65)`});
   svg('rect',{x:-1.1,y:-.43,width:2.2,height:.86,rx:.08,class:'charger-base'},group);
   svg('circle',{cx:0,cy:0,r:.33,class:'charger-disc'},group);
   svg('path',{d:'M -.12 -.12 V -.24 M .12 -.12 V -.24 M -.17 -.1 H .17 V .04 Q .17 .19 0 .19 Q -.17 .19 -.17 .04 Z M 0 .19 V .28',class:'charger-plug'},group);
   return group;
+}
+function mapLineGeometry(line,a,b) {
+  const start=`M ${a.x} ${-a.y}`,end=`${b.x} ${-b.y}`;
+  const straight={d:`${start} L ${end}`,curved:false,invalid:false};
+  const controls=line.controlPoints;
+  if(controls==null||(Array.isArray(controls)&&!controls.length))return straight;
+  if(!Array.isArray(controls)||![1,2].includes(controls.length)||controls.some(p=>!p||['x','y'].some(k=>p[k]===null||p[k]===''||typeof p[k]==='boolean'||!Number.isFinite(Number(p[k])))))return {...straight,invalid:true};
+  const cp=controls.map(p=>`${Number(p.x)} ${-Number(p.y)}`).join(' ');
+  return {d:`${start} ${controls.length===2?'C':'Q'} ${cp} ${end}`,curved:true,invalid:false};
 }
 function areaLayer() {
   let layer=$('areas-layer');
@@ -67,7 +76,7 @@ function renderAreas(unit) {
     }
     if(area.name) {
       const x=Math.min(...area.vertices.map(p=>p.x)),top=-Math.max(...area.vertices.map(p=>p.y));
-      const label=svg('text',{x:x+unit*.45,y:top+unit*1.1,'font-size':unit*.95,class:'map-area-label'},group);
+      const label=svg('text',{x:x+unit*.1,y:top-unit*.35,'font-size':unit*.65,class:'map-area-label'},group);
       label.textContent=area.name;
     }
   }
@@ -156,14 +165,17 @@ function render() {
   points=data.mapDataList.filter(p=>p.x!==null&&p.y!==null&&p.x!==''&&p.y!==''&&Number.isFinite(Number(p.x))&&Number.isFinite(Number(p.y))).map(p=>({...p,x:Number(p.x),y:Number(p.y),dataCode:String(p.dataCode),dataType:Number(p.dataType)}));
   const byId=new Map(points.map(p=>[p.dataCode,p]));
   const span=points.length?Math.max(Math.max(...points.map(p=>p.x))-Math.min(...points.map(p=>p.x)),Math.max(...points.map(p=>p.y))-Math.min(...points.map(p=>p.y)),1):30;
-  const unit=Math.max(span/95,.06);let count=0;
+  const unit=Math.max(span/95,.06);let count=0,curves=0,invalidCurves=0;
   const workbenches=points.filter(p=>p.dataType===40);
   for(const p of workbenches)p.symbolUnit=workbenchScale(p,workbenches);
   renderAreas(unit);
   for(const line of data.mapLineList) {
     const a=byId.get(String(line.nodeStart)),b=byId.get(String(line.nodeEnd));
     if(!a||!b) continue;
-    const path=svg('line',{x1:a.x,y1:-a.y,x2:b.x,y2:-b.y,stroke:'#b3c7d3','stroke-width':Math.max(unit*.15,.025),'stroke-linecap':'round'},$('lines-layer'));
+    const geometry=mapLineGeometry(line,a,b);
+    if(geometry.curved)curves++;
+    if(geometry.invalid)invalidCurves++;
+    const path=svg('path',{d:geometry.d,fill:'none',stroke:'#b3c7d3','stroke-width':Math.max(unit*.15,.025),'stroke-linecap':'round'},$('lines-layer'));
     const title=svg('title',{},path);title.textContent=String(line.lineCode||'');count++;
   }
   for(const p of points) {
@@ -180,18 +192,20 @@ function render() {
     shape.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();detail(p,shape);}});
     $('points-layer').append(shape);
     if(![1,10,50].includes(p.dataType)) {
-      const label=svg('text',{'data-code':p.dataCode,x:p.x,y:-p.y+(station?symbolUnit*.14:-unit*.65),'text-anchor':'middle','font-size':symbolUnit*(station?.48:.52),fill:station?'#153d3a':'#627e90','pointer-events':'none'},$('labels-layer'));
+      const label=svg('text',{'data-code':p.dataCode,x:p.x,y:-p.y+(station?symbolUnit*.14:-unit*.65),'text-anchor':'middle','font-size':symbolUnit*(station?.42:.52),fill:station?'#153d3a':'#627e90','pointer-events':'none'},$('labels-layer'));
       label.textContent=pointName(p);
     }
   }
   $('empty').hidden=points.length>0;
   $('point-count').textContent=`${points.length} 포인트`;$('line-count').textContent=`${count} 경로`;
   if(typeof resetStorageLayer==='function') resetStorageLayer(unit);
-  layers();return {skipped:data.mapDataList.length-points.length,missing:data.mapLineList.length-count};
+  layers();return {skipped:data.mapDataList.length-points.length,missing:data.mapLineList.length-count,curves,invalidCurves};
 }
 function loaded(message) {
-  const {skipped,missing}=render();fit();
+  const {skipped,missing,curves,invalidCurves}=render();fit();
   const warnings=[];if(skipped) warnings.push(`좌표 오류 ${skipped}개 제외`);if(missing) warnings.push(`끝점 없는 경로 ${missing}개 제외`);
+  if(curves)warnings.push(`곡선 ${curves}개 반영`);
+  if(invalidCurves)warnings.push(`제어점 오류 ${invalidCurves}개는 직선 표시`);
   status(message+(warnings.length?` · ${warnings.join(' · ')}`:''));
 }
 async function loadMap() {
@@ -201,7 +215,7 @@ async function loadMap() {
   data=await api(`/api/map?name=${encodeURIComponent(name)}`);sample=false;currentMap=name;
   taskConfigs=[];configMap='';
   $('mode').textContent='서버 데이터';$('map-title').textContent=name;
-  loaded(`조회 완료 · ${new Date().toLocaleTimeString('ko-KR')} · 연결선은 시작점과 끝점을 잇는 직선으로 표시합니다.`);
+  loaded(`조회 완료 · ${new Date().toLocaleTimeString('ko-KR')} · 지도에 설정된 직선·곡선 경로를 표시합니다.`);
 }
 async function connect() {
   status('서버에서 지도 목록을 조회하는 중입니다…');
@@ -221,7 +235,7 @@ $('alignment-form').addEventListener('submit',e=>{e.preventDefault();run(async()
 $('map-select').addEventListener('change',()=>run(loadMap));
 $('refresh').onclick=()=>run(sample?(config.host?connect:demo):loadMap);
 $('demo').onclick=()=>run(demo);
-$('upload').addEventListener('change',e=>{const file=e.target.files[0];if(!file)return;run(async()=>{const form=new FormData();form.append('file',file);await api('/api/background',{method:'POST',body:form});config.hasBackground=true;await loadBackground();fit();status('배경 지도를 등록했습니다. 해상도와 원점 값을 입력해 위치를 맞추세요.');});e.target.value='';});
+$('upload').addEventListener('change',e=>{const file=e.target.files[0];if(!file)return;run(async()=>{const form=new FormData();form.append('file',file);const result=await api('/api/background',{method:'POST',body:form});config=result.settings||{...config,hasBackground:true};for(const k of ['resolution','originX','originY','rotation'])$(k).value=config[k];await loadBackground();fit();status(result.mapInfo?'SLAM ZIP을 변환해 배경에 적용했습니다.':'배경 지도를 등록했습니다.');});e.target.value='';});
 $('remove-bg').onclick=()=>run(async()=>{await api('/api/background',{method:'DELETE'});config.hasBackground=false;await loadBackground();fit();status('배경 지도를 삭제했습니다.');});
 for(const id of ['show-background','show-lines','show-points','show-labels'])$(id).onchange=layers;
 if($('show-areas'))$('show-areas').onchange=()=>{layers();fit();};
