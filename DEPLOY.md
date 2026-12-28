@@ -1,5 +1,7 @@
 # Ubuntu Docker 배포
 
+서버에 인터넷이 없다면 [오프라인 배포 안내](OFFLINE.md)를 사용하세요. 인터넷이 되는 PC에서 이미지를 빌드·저장하고 서버에 파일로 옮겨 실행합니다.
+
 Docker Engine과 Docker Compose 플러그인이 설치된 Ubuntu에서 실행합니다. `docker --version`과 `docker compose version`으로 확인하세요. 설치가 필요하면 [Docker의 Ubuntu 설치 안내](https://docs.docker.com/engine/install/ubuntu/)를 참고하세요. 아래 명령은 Docker 사용 권한이 있는 계정 기준이며, 권한 오류가 있으면 `sudo docker ...`로 실행합니다.
 
 ## 1. 접속 포트 확인

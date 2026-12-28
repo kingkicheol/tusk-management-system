@@ -2,6 +2,7 @@ name: tusk-management-system
 
 services:
   tms:
+    image: tusk-management-system:latest
     build:
       context: .
     ports:

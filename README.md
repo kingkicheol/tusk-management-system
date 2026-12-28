@@ -4,6 +4,8 @@ Flask 기반 로봇 운영 시스템입니다. Lothar API와 연동해 운반 �
 
 Ubuntu에서 `서버IP:포트`로 접속하려면 [Docker 배포 안내](DEPLOY.md)를 참고하세요. 기본 웹 포트는 8080이며 `.env`의 `TMS_PORT`로 변경할 수 있습니다. 지도·설정·작업 기록은 별도 Docker 볼륨에 저장됩니다.
 
+서버에 인터넷이 없으면 [오프라인 배포](OFFLINE.md)를 사용합니다. 내 PC에 Docker를 설치하지 않아도 GitHub Actions의 **Build offline deployment TAR**를 수동 실행해 배포 TAR을 만들 수 있습니다. 또는 인터넷이 되는 Docker PC에서 `scripts/Export-Offline.ps1`로 생성합니다. 이미지·실행 설정·설치 스크립트가 들어 있는 TAR 하나를 서버로 옮겨 압축을 풀고 `sudo bash install.sh`로 실행합니다.
+
 ## 실행
 
 PowerShell에서 이 폴더로 이동한 뒤 실행합니다. Python 3.10 이상이 필요합니다.

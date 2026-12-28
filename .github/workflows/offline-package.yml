@@ -1,0 +1,58 @@
+name: Build offline deployment TAR
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build and package for the x86_64 Ubuntu server
+        shell: pwsh
+        run: ./scripts/Export-Offline.ps1 -Platform linux/amd64
+
+      - name: Check archive integrity and installer syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xf offline-package/tms-deploy-linux-amd64.tar -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/tms-deploy"
+          sha256sum -c SHA256SUMS
+          bash -n install.sh
+          docker compose config --quiet
+
+      - name: Verify the built image starts successfully
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --detach --name tms-smoke tusk-management-system:latest
+          trap 'docker logs tms-smoke; docker rm -f tms-smoke' EXIT
+          for attempt in $(seq 1 30); do
+            if docker exec tms-smoke python -c "import json, urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3); assert r.status==200; s=json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/settings', timeout=3)); assert s['host']==''"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'TMS did not become ready.' >&2
+          exit 1
+
+      - name: Upload the single deployment TAR
+        uses: actions/upload-artifact@v7
+        with:
+          path: offline-package/tms-deploy-linux-amd64.tar
+          archive: false
+          if-no-files-found: error
+          retention-days: 7

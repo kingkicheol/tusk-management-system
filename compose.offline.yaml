@@ -1,0 +1,25 @@
+name: tusk-management-system
+
+services:
+  tms:
+    image: tusk-management-system:latest
+    pull_policy: never
+    ports:
+      - "${TMS_BIND_IP:-0.0.0.0}:${TMS_PORT:-8080}:8000"
+    environment:
+      LOTHAR_API_TOKEN: "${LOTHAR_API_TOKEN:-}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - tms-data:/app/instance
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 125s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  tms-data:

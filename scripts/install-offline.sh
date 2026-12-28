@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
+fail() {
+    printf 'TMS installation failed: %s\n' "$*" >&2
+    exit 1
+}
+
+command -v docker >/dev/null 2>&1 || fail 'Docker Engine must already be installed on this server.'
+docker info >/dev/null 2>&1 || fail 'Cannot access Docker. Start the daemon or run: sudo bash install.sh'
+docker compose version >/dev/null 2>&1 || fail 'The Docker Compose plugin must already be installed.'
+
+for file in tms-image.tar compose.yaml .env.example platform.txt SHA256SUMS; do
+    [[ -f "$file" ]] || fail "Missing package file: $file"
+done
+sha256sum -c SHA256SUMS || fail 'Package checksum mismatch. Transfer the archive again.'
+
+case "$(uname -m)" in
+    x86_64) server_platform='linux/amd64' ;;
+    aarch64|arm64) server_platform='linux/arm64' ;;
+    *) fail 'Unsupported server architecture.' ;;
+esac
+package_platform="$(tr -d '\r\n' < platform.txt)"
+[[ "$package_platform" == "$server_platform" ]] || fail "Package is $package_platform, server is $server_platform. Rebuild for the server platform."
+
+# Existing settings and the named data volume survive updates.
+if [[ ! -e .env ]]; then
+    (umask 077; cp .env.example .env)
+fi
+docker compose config --quiet
+
+printf 'Loading TMS image...\n'
+docker image load -i tms-image.tar
+image_platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' tusk-management-system:latest)"
+[[ "$image_platform" == "$server_platform" ]] || fail "Loaded image platform $image_platform does not match $server_platform."
+
+printf 'Starting TMS...\n'
+docker compose up -d --no-build --pull never --force-recreate tms
+docker compose ps tms
+printf '\nTMS started. Published address: '
+docker compose port tms 8000
+printf 'Open http://SERVER_IP:PUBLISHED_PORT in your browser.\n'
+printf 'Logs: sudo docker compose logs --tail=100 tms\n'
