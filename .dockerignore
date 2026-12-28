@@ -1,0 +1,10 @@
+# Send only runtime code and dependencies to the Docker build.
+**
+!/*.py
+!/requirements.txt
+!/requirements-docker.txt
+!/Dockerfile
+!/static/
+!/static/**
+!/templates/
+!/templates/**

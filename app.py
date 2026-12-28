@@ -20,6 +20,7 @@ from task_targets import TaskTargets
 from area_stock import area_workbenches
 from slam_import import decode_slam_zip
 from map_image import transparent_slam
+from delivery_validation import validate_delivery
 
 ROOT = Path(__file__).resolve().parent
 API_SCHEME = "http"
@@ -264,37 +265,49 @@ def create_app(data_dir=None):
         if prior:
             if prior[0] == fingerprint and prior[1] == 'success':
                 return jsonify(json.loads(prior[2]))
-            return jsonify(error="이 Task ID로 이미 전송을 시도했습니다. 서버의 작업 상태를 확인하세요. 같은 ID로 자동 재전송하지 않습니다."), 409
-        map_data = rpc("/rpc/map/info", {"mapName": name}, cfg)
-        if not isinstance(map_data, dict) or not isinstance(map_data.get("mapDataList"), list):
-            raise ValueError("워크벤치 검증을 위한 지도 응답이 올바르지 않습니다.")
-        workbenches = {name for p in map_data['mapDataList'] if isinstance(p, dict) and str(p.get("dataType")) == '40' for name in workstation_names(p)}
-        areas = {a['areaName'] for a in map_data.get('mapAreaList', []) if isinstance(a, dict) and isinstance(a.get('areaName'), str) and a['areaName'] and not a.get('isDoor')}
-        valid = workbenches | areas
-        if pick not in valid or drop not in valid:
-            raise ValueError("선택한 지도에 없는 대상입니다. 워크벤치 이름 또는 Area 이름으로 선택하세요.")
-        if pick in workbenches & areas or drop in workbenches & areas:
-            raise ValueError("워크벤치와 Area 이름이 중복됩니다. Lothar에서 이름을 구분하세요.")
-        if pick in areas and drop in workbenches:
-            raise ValueError("Area → Workbench 작업은 허용하지 않습니다. Area → Area 또는 Workbench → Area로 선택하세요.")
-        configs = rpc("/rpc/task/config", cfg=cfg)
-        if not isinstance(configs, list) or config_id not in {x.get('name') for x in configs if isinstance(x, dict)}:
-            raise ValueError("서버에 등록된 Task Configuration을 선택하세요.")
+            return jsonify(error="이 Task ID로 이미 전송을 시도했습니다. 서버의 작업 상태를 확인하세요. 같은 ID로 자동 재전송하지 않습니다.", submitted=False, retryable=False), 409
+        try:
+            map_data = rpc("/rpc/map/info", {"mapName": name}, cfg)
+            if not isinstance(map_data, dict) or not isinstance(map_data.get("mapDataList"), list):
+                raise ValueError("워크벤치 검증을 위한 지도 응답이 올바르지 않습니다.")
+            workbenches = {name for p in map_data['mapDataList'] if isinstance(p, dict) and str(p.get("dataType")) == '40' for name in workstation_names(p)}
+            areas = {a['areaName'] for a in map_data.get('mapAreaList', []) if isinstance(a, dict) and isinstance(a.get('areaName'), str) and a['areaName'] and not a.get('isDoor')}
+            valid = workbenches | areas
+            if pick not in valid or drop not in valid:
+                raise ValueError("선택한 지도에 없는 대상입니다. 워크벤치 이름 또는 Area 이름으로 선택하세요.")
+            if pick in workbenches & areas or drop in workbenches & areas:
+                raise ValueError("워크벤치와 Area 이름이 중복됩니다. Lothar에서 이름을 구분하세요.")
+            if pick in areas and drop in workbenches:
+                raise ValueError("Area → Workbench 작업은 허용하지 않습니다. Area → Area 또는 Workbench → Area로 선택하세요.")
+            configs = rpc("/rpc/task/config", cfg=cfg)
+            if not isinstance(configs, list) or config_id not in {x.get('name') for x in configs if isinstance(x, dict)}:
+                raise ValueError("서버에 등록된 Task Configuration을 선택하세요.")
+            validate_delivery(map_data, name, pick, drop, areas, rpc, cfg)
+        except (ValueError, URLError, TimeoutError, OSError) as exc:
+            return jsonify(error=f"작업을 전송하지 않았습니다: {exc}", submitted=False, retryable=True), 400 if isinstance(exc, ValueError) else 502
         try:
             with database() as db:
+                db.execute('BEGIN IMMEDIATE')
+                operation = json.loads(fingerprint)
+                operation.pop('taskId')
+                for (active_payload,) in db.execute("SELECT payload FROM submissions WHERE state IN ('sending','unknown')"):
+                    active = json.loads(active_payload)
+                    active_id = active.pop('taskId', None)
+                    if active == operation:
+                        return jsonify(error=f"같은 Pick·Drop 작업을 이미 전송 중이거나 이전 전송 결과를 확인하지 못했습니다. Lothar에서 Task ID {active_id}의 상태를 확인하세요.", submitted=False, retryable=False), 409
                 db.execute('INSERT INTO submissions VALUES (?,?,?,NULL)', (task_id, fingerprint, 'sending'))
         except sqlite3.IntegrityError:
-            return jsonify(error="이미 전송 중이거나 처리된 Task ID입니다."), 409
+            return jsonify(error="이미 전송 중이거나 처리된 Task ID입니다.", submitted=False, retryable=False), 409
         try:
             rpc("/rpc/task/create", payload, cfg)
         except LotharRejected as exc:
             with database() as db:
                 db.execute('UPDATE submissions SET state=? WHERE task_id=?', ('rejected', task_id))
-            return jsonify(error=f"Lothar가 작업 요청을 거부했습니다: {exc}", taskId=task_id), 400
+            return jsonify(error=f"Lothar가 작업 요청을 거부했습니다: {exc}", taskId=task_id, submitted=True, retryable=False), 400
         except (ValueError, URLError, TimeoutError, OSError) as exc:
             with database() as db:
                 db.execute('UPDATE submissions SET state=? WHERE task_id=?', ('unknown', task_id))
-            return jsonify(error=f"작업 전송 결과를 확인하지 못했습니다: {exc}. Task ID {task_id}를 Lothar에서 조회한 뒤 다음 작업을 진행하세요. 자동 재전송하지 않았습니다.", taskId=task_id), 502
+            return jsonify(error=f"작업 전송 결과를 확인하지 못했습니다: {exc}. Task ID {task_id}를 Lothar에서 조회한 뒤 다음 작업을 진행하세요. 자동 재전송하지 않았습니다.", taskId=task_id, submitted=True, retryable=False), 502
         result = {"ok": True, "taskId": task_id, "targets": [pick, drop], "configId": config_id}
         with database() as db:
             db.execute('UPDATE submissions SET state=?,response=? WHERE task_id=?', ('success', json.dumps(result), task_id))

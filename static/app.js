@@ -105,12 +105,16 @@ function renderAreas(unit) {
     }
   }
 }
-function status(message, error=false) { $('status').textContent=message; $('status').classList.toggle('error',error); }
+function status(message, error=false) { $('status').textContent=message; $('status').classList.toggle('error',error); $('status').hidden=!error; }
 async function api(url, options={}) {
   const response=await fetch(url,options);
   let result;
   try { result=await response.json(); } catch { throw Error(`서버 응답을 읽을 수 없습니다 (${response.status}).`); }
-  if(!response.ok) throw Error(result.error || `요청 실패 (${response.status})`);
+  if(!response.ok) {
+    const error=Error(result.error || `요청 실패 (${response.status})`);
+    error.submitted=result.submitted;error.retryable=result.retryable;
+    throw error;
+  }
   return result;
 }
 async function run(fn) {
@@ -326,7 +330,6 @@ function updateTaskControls() {
   $('close-task').disabled=taskSending;
   for(const id of ['task-pick','task-drop','task-id','task-config','task-mode','reload-configs'])$(id).disabled=taskSending||taskFinished||taskBlocked;
   for(const slot of ['pick','drop'])if($(`clear-task-${slot}`))$(`clear-task-${slot}`).disabled=busy||taskSending||taskFinished||taskBlocked||!$(`task-${slot}`).value;
-  $('selection-hint').textContent=invalidPair?'Area → Workbench는 허용하지 않습니다.':pick&&drop&&pick===drop?'Pick과 Drop을 서로 다르게 선택하세요.':`${sample?'샘플 모드 · 전송 비활성. ':''}${!pick||!drop?`다음 클릭은 ${nextTaskSlot==='pick'?'Pick':'Drop'}에 들어갑니다.`:'다음 클릭은 Drop을 변경합니다.'} 선택한 대상을 다시 클릭하면 취소됩니다.`;
   for(const slot of ['pick','drop'])for(const option of $(`task-${slot}`).options)option.disabled=targetKind(option.value)==='ambiguous'||(slot==='drop'?blockedTargetPair(pick,option.value):blockedTargetPair(option.value,drop));
   for(const area of document.querySelectorAll('.map-area')){
     const name=area.getAttribute('data-area-name');area.classList.toggle('task-pick',name===pick);area.classList.toggle('task-drop',name===drop);
@@ -418,9 +421,9 @@ $('task-form').addEventListener('submit',async e=>{
   e.preventDefault();
   if($('send-task').disabled||busy||taskSending) return;
   const payload={sample,mapName:currentMap,pick:$('task-pick').value,drop:$('task-drop').value,configId:$('task-config').value,taskId:$('task-id').value.trim(),mode:$('task-mode').value};
-  if(!payload.taskId) { $('task-result').textContent='Task Name / Task ID를 입력하세요.';return; }
+  if(!payload.taskId) { payload.taskId=newTaskId();$('task-id').value=payload.taskId; }
   taskSending=true;
-  $('task-result').textContent='Lothar로 작업을 전송하고 있습니다…';$('task-result').className='';
+  $('task-result').textContent='최신 화물·빈자리·잠금 상태를 확인한 뒤 작업을 전송합니다…';$('task-result').className='';
   // Freeze map changes and point edits until the upstream response is received.
   document.querySelectorAll('button, input, select').forEach(el=>el.disabled=true);
   try {
@@ -428,8 +431,9 @@ $('task-form').addEventListener('submit',async e=>{
     taskFinished=true;$('task-result').textContent=`작업 생성 요청이 수락되었습니다. ${response.targets[0]} → ${response.targets[1]} · Task ID: ${response.taskId}`;
     $('task-result').className='success';status(`작업 전송 완료 · ${response.taskId}`);
   } catch(error) {
-    taskBlocked=true;$('task-result').textContent=error.message+' 전송한 Task ID: '+payload.taskId;
-    $('task-result').className='error';status('작업 전송 결과를 확인하세요.',true);
+    taskBlocked=!(error.submitted===false&&error.retryable===true);
+    $('task-result').textContent=error.message+(error.submitted===false?'':' Task ID: '+payload.taskId);
+    $('task-result').className='error';status(error.submitted===false?'작업 전송이 차단되었습니다. 사유를 확인하세요.':'작업 전송 결과를 확인하세요.',true);
   } finally {
     taskSending=false;document.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);updateTaskControls();if(typeof updateStockMenu==='function')updateStockMenu();
   }

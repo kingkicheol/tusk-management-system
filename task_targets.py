@@ -1,4 +1,4 @@
-"""Read-only task context; never guess custom configuration target order."""
+"""Read-only origin/destination context for all executing task configurations."""
 import threading
 import time
 
@@ -28,9 +28,13 @@ class TaskTargets:
                         continue
                     if task.get('status') != 'EXECUTING':
                         continue
-                    # DEF is documented as pick then drop. Other configurations may use different stages.
-                    if task.get('legoName') == 'DEF' and isinstance(task.get('oriText'), str) and isinstance(task.get('destText'), str):
-                        self.tasks[str(task['taskId'])] = dict(pick=task['oriText'], drop=task['destText'], robotId=str(task.get('agvExc') or ''))
+                    # Use the returned endpoints, without filtering by configuration name.
+                    pick = task.get('oriText')
+                    drop = task.get('destText')
+                    pick = pick.strip() if isinstance(pick, str) and pick.strip() else None
+                    drop = drop.strip() if isinstance(drop, str) and drop.strip() else None
+                    if pick or drop:
+                        self.tasks[str(task['taskId'])] = dict(pick=pick, drop=drop, robotId=str(task.get('agvExc') or ''))
             except Exception as exc:
                 self.error = str(exc)
             self.stamp = time.time()*1000

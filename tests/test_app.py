@@ -10,6 +10,9 @@ from PIL import Image
 from app import create_app
 
 
+DELIVERY_STATES = [{"name":"a1","carrierId":"BOX","lockStatus":"unlock"}, {"name":"a2","carrierId":None,"lockStatus":"unlock"}]
+
+
 class ViewerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -67,6 +70,9 @@ class ViewerTests(unittest.TestCase):
             def do_POST(self):
                 body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                 received.append((self.command,self.path,body))
+                if self.path=='/rpc/storage/info':
+                    self.reply(DELIVERY_STATES)
+                    return
                 self.reply(None if self.path=='/rpc/task/create' else {'mapDataList':[{'dataCode':'500403','x':3,'y':4,'dataType':40,'storageList':[{'name':'a1'}]},{'dataCode':'500405','x':4,'y':5,'dataType':40,'storageList':[{'name':'a2'}]}], 'mapLineList':[]})
             def reply(self,data):
                 self.send_response(200)
@@ -121,10 +127,12 @@ class ViewerTests(unittest.TestCase):
                 if req.full_url.endswith('/task/create'):
                     calls.append(json.loads(req.data))
                     value=None
+                elif req.full_url.endswith('/storage/info'):
+                    value=DELIVERY_STATES
                 elif req.full_url.endswith('/task/config'):
                     value=[{'name':'DEF'}]
                 else:
-                    value={'mapDataList':[{'dataCode':'500403','dataType':40,'storageList':[{'name':'a1'}]},{'dataCode':'500405','dataType':40,'storageList':[{'name':'a2'}]}], 'mapAreaList':[{'areaName':'area_a'},{'areaName':'area_b'},{'areaName':'door','isDoor':True}]}
+                    value={'mapDataList':[{'dataCode':'500403','dataType':40,'storageList':[{'name':'a1'}]},{'dataCode':'500405','dataType':40,'storageList':[{'name':'a2'}]}], 'mapAreaList':[{'areaName':'area_a','allPoints':['a1','a2']},{'areaName':'area_b','allPoints':['a2']},{'areaName':'door','isDoor':True}]}
                 return io.BytesIO(json.dumps({'code':200,'data':value}).encode())
         base={'sample':False,'mapName':'M','configId':'DEF','mode':'single'}
         with patch('urllib.request.build_opener',return_value=Opener()):
@@ -149,7 +157,7 @@ class ViewerTests(unittest.TestCase):
                 calls.append(req.full_url)
                 if req.full_url.endswith('/task/create'):
                     raise URLError('test timeout')
-                value=[{'name':'DEF'}] if req.full_url.endswith('/task/config') else {'mapDataList':[{'dataCode':'500403','dataType':40,'storageList':[{'name':'a1'}]},{'dataCode':'500405','dataType':40,'storageList':[{'name':'a2'}]}]}
+                value=DELIVERY_STATES if req.full_url.endswith('/storage/info') else [{'name':'DEF'}] if req.full_url.endswith('/task/config') else {'mapDataList':[{'dataCode':'500403','dataType':40,'storageList':[{'name':'a1'}]},{'dataCode':'500405','dataType':40,'storageList':[{'name':'a2'}]}]}
                 return io.BytesIO(json.dumps({'code':200,'data':value}).encode())
         with patch('urllib.request.build_opener',return_value=Opener()):
             first=self.client.post('/api/tasks',json=payload)
@@ -167,7 +175,7 @@ class ViewerTests(unittest.TestCase):
             def open(self,req,timeout):
                 if req.full_url.endswith('/task/create'):
                     return io.BytesIO(json.dumps({'code':400,'msg':'STORAGE/AREA [a1] NOT EXIST'}).encode())
-                value=[{'name':'DEF'}] if req.full_url.endswith('/task/config') else {'mapDataList':[{'dataCode':'500403','dataType':40,'storageList':[{'name':'a1'}]},{'dataCode':'500405','dataType':40,'storageList':[{'name':'a2'}]}]}
+                value=DELIVERY_STATES if req.full_url.endswith('/storage/info') else [{'name':'DEF'}] if req.full_url.endswith('/task/config') else {'mapDataList':[{'dataCode':'500403','dataType':40,'storageList':[{'name':'a1'}]},{'dataCode':'500405','dataType':40,'storageList':[{'name':'a2'}]}]}
                 return io.BytesIO(json.dumps({'code':200,'data':value}).encode())
         with patch('urllib.request.build_opener',return_value=Opener()):
             response=self.client.post('/api/tasks',json=payload)

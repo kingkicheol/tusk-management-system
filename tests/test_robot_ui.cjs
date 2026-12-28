@@ -52,6 +52,35 @@ run('m.info.offline=false; robotStamp=Date.now()-5000');assert.equal(run('robotT
 run('robotStamp=Date.now();m.info.targetPoint="unknown"');assert.equal(run('robotTarget(m)'),null);
 run('m.info.targetPoint="a1"');assert.equal(run('robotTarget(m).dataCode'),'500403');
 run('m.info.taskId=null');assert.equal(run('robotTarget(m)'),null);
+// Live DEF_Box task context must draw the line, then switch from e2 to f1 on pickup.
+run(`
+points=[{dataCode:'E2',dataType:40,x:43.355,y:49.2,storageList:[{name:'e2'}]},{dataCode:'F1',dataType:40,x:44.6,y:24.7,storageList:[{name:'f1'}]}];
+targetTasks={BOX:{pick:'e2',drop:'f1',robotId:'R1'}};targetStamp=robotStamp=Date.now();targetError=robotError='';
+m.info={id:'R1',taskId:'BOX',load:false};m.from=m.to={x:15,y:22,theta:0};m.start=performance.now();m.duration=1;
+drawRobots(performance.now());
+`);
+assert.equal(run('m.line.style.display'),'');
+assert.equal(run('m.line.attrs.x2'),'43.355');
+assert.equal(run('m.line.attrs.y2'),'-49.2');
+run('m.info.load=true;drawRobots(performance.now())');
+assert.equal(run('m.line.attrs.x2'),'44.6');
+assert.equal(run('m.line.attrs.y2'),'-24.7');
+run('m.info.taskId=null;drawRobots(performance.now())');
+assert.equal(run('m.line.style.display'),'none');
+run(`
+points.push({dataCode:'CHARGE-1',dataType:10,x:20,y:10,storageList:[]});
+targetTasks={CUSTOM:{pick:'e2',drop:'f1',robotId:'R1'},CHARGE:{pick:null,drop:'CHARGE-1',robotId:'R1'}};
+m.info={id:'R1',taskId:'CUSTOM',load:false};drawRobots(performance.now());
+`);
+assert.equal(run('m.line.attrs.x2'),'43.355','Custom configurations must use the same origin/destination rendering');
+run('m.info.load=true;drawRobots(performance.now())');
+assert.equal(run('m.line.attrs.x2'),'44.6');
+run('m.info={id:"R1",taskId:"CHARGE"};drawRobots(performance.now())');
+assert.equal(run('m.line.style.display'),'','Single-destination tasks do not require cargo telemetry');
+assert.equal(run('m.line.attrs.x2'),'20');
+assert.equal(run('m.line.attrs.y2'),'-10');
+run('m.info.targetPoint="E2";drawRobots(performance.now())');
+assert.equal(run('m.line.attrs.x2'),'43.355','Explicit robot target takes precedence over inferred task endpoints');
 // Reproduce old cached HTML: the new target layer is absent from the document.
 elements.set('robot-targets-layer',null);
 run('resetRobotLayer()');

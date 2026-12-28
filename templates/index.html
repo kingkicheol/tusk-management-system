@@ -25,7 +25,7 @@
 </aside>
 <main>
   <header><div><div class="eyebrow">TMS · TUSK MANAGEMENT SYSTEM</div><h1 id="map-title">샘플 작업장</h1></div><div class="header-actions"><button id="fit">전체 보기 ↗</button><button id="open-settings" type="button" aria-label="설정 열기" aria-controls="settings-panel" aria-expanded="false" title="설정">⚙</button></div></header>
-  <div id="status" role="status" aria-live="polite">화면을 준비하고 있습니다.</div>
+  <div id="status" role="status" aria-live="polite" hidden></div>
   <div id="canvas"><svg id="scene" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="워크벤치와 연결 경로 지도"><g id="world"><g id="background-layer"></g><g id="areas-layer" pointer-events="none"></g><g id="lines-layer"></g><g id="points-layer"></g><g id="labels-layer"></g><g id="robot-targets-layer"></g><g id="robots-layer"></g></g></svg>
     <div id="empty" hidden>표시할 포인트가 없습니다.</div>
     <div class="zoom"><button id="zoom-in" aria-label="확대">＋</button><button id="zoom-out" aria-label="축소">−</button></div>
@@ -41,21 +41,18 @@
   <div class="task-heading"><div><div class="eyebrow">NEW TRANSPORT TASK</div><h2 id="task-heading">Deliver Material</h2></div><button id="close-task" type="button" aria-label="작업 패널 닫기">×</button></div>
   <p id="task-map" class="task-map"></p>
   <form id="task-form">
+    <input id="task-mode" type="hidden" value="single">
+    <input id="task-id" type="hidden">
     <div class="task-card task-targets">
       <div class="target-row"><span class="step">1</span><span class="pick-arrow">↥</span><label for="task-pick">Pick<span class="target-control"><select id="task-pick" required><option value="">대상 선택</option></select><button id="clear-task-pick" type="button" class="clear-target" aria-label="Pick 선택 취소" title="Pick 선택 취소" disabled>×</button></span></label></div>
       <div class="target-row"><span class="step">2</span><span class="drop-arrow">↧</span><label for="task-drop">Drop<span class="target-control"><select id="task-drop" required><option value="">대상 선택</option></select><button id="clear-task-drop" type="button" class="clear-target" aria-label="Drop 선택 취소" title="Drop 선택 취소" disabled>×</button></span></label></div>
-      <p id="selection-hint" class="hint">지도에서 다음 워크벤치를 클릭하면 Drop으로 선택됩니다.</p>
     </div>
     <div class="task-card"><h3>Configuration</h3>
       <label>Task Configuration<select id="task-config" required><option value="">불러오는 중…</option></select></label>
       <button id="reload-configs" type="button" class="text-button">설정 목록 새로고침</button>
-      <label>Mode<select id="task-mode"><option value="single">Single time</option></select></label>
-      <label>Task Name / Task ID<input id="task-id" maxlength="200" required autocomplete="off"></label>
-      <p class="hint">Task Name은 API의 고유 taskId로 전송됩니다.</p>
     </div>
     <div id="task-result" role="status" aria-live="polite"></div>
     <div class="task-actions"><button id="reset-task" type="button">새 작업</button><button id="send-task" class="primary" type="submit">보내기</button></div>
-    <p class="hint">첫 클릭은 Pick, 두 번째는 Drop입니다. 선택한 대상을 다시 클릭하거나 칸 옆 ×를 누르면 취소됩니다. 다음 클릭은 취소한 칸에 들어갑니다. 창을 닫으면 선택이 초기화됩니다.</p>
   </form>
 </section>
 <script src="/static/app.js"></script>
