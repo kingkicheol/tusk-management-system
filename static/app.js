@@ -287,7 +287,17 @@ $('scene').addEventListener('pointermove',e=>{
 });
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])$('scene').addEventListener(ev,()=>drag=null);
 new ResizeObserver(()=>{if(!drag)fit();}).observe($('canvas'));
-function newTaskId() { return `WEB-${crypto.randomUUID()}`; }
+function newTaskId() {
+  const random=globalThis.crypto;
+  if(typeof random?.randomUUID==='function') return `WEB-${random.randomUUID()}`;
+  // randomUUID requires a secure context; getRandomValues also works over LAN HTTP.
+  if(typeof random?.getRandomValues!=='function') throw Error('작업 ID를 생성할 수 없습니다. 최신 브라우저를 사용하세요.');
+  const bytes=random.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&0x0f)|0x40;
+  bytes[8]=(bytes[8]&0x3f)|0x80;
+  const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+  return `WEB-${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+}
 function resetTask() {
   selectionError='';
   nextTaskSlot='pick';

@@ -63,6 +63,8 @@ V5.8 문서 기준으로 지도 조회 API와 작업 생성 API를 사용합니�
 
 Task Configuration은 `/rpc/task/config`의 이름 목록에서 선택합니다. DEF가 있으면 기본으로 선택합니다. 서버에서 구성한 작업의 의미가 Pick → Drop인지 확인하고 선택하세요. Mode는 Single time만 지원하며 반복 작업은 생성하지 않습니다.
 
+작업 ID는 자동으로 생성합니다. HTTP 서버 IP로 접속해 `crypto.randomUUID()`를 사용할 수 없을 때는 HTTP에서도 제공되는 `crypto.getRandomValues()`로 UUID v4를 생성합니다. 같은 전송의 재시도·결과 조회에는 기존 ID를 유지하고 새 작업을 시작할 때만 새 ID를 생성합니다.
+
 Task Name은 API에 별도의 표시 이름 필드가 없어 고유 `taskId`로 전송합니다. 기본값은 `WEB-<UUID>`입니다. 전송 예:
 
 ```json
