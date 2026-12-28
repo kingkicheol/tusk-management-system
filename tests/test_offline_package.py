@@ -10,6 +10,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+VERSION = (ROOT / 'VERSION').read_text(encoding='utf8').strip()
 POWERSHELL = shutil.which('pwsh') or shutil.which('powershell')
 BASH = (str(Path('C:/Program Files/Git/bin/bash.exe')) if os.name == 'nt'
         and Path('C:/Program Files/Git/bin/bash.exe').exists() else shutil.which('bash'))
@@ -25,11 +26,11 @@ class OfflinePackageTests(unittest.TestCase):
     def test_export_creates_one_archive_with_verified_files_and_no_old_secrets(self):
         result = self.export()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        archive = self.root / 'offline-package/tms-deploy-linux-amd64.tar'
+        archive = self.root / f'offline-package/tms-v{VERSION}-linux-amd64.tar'
         self.assertTrue(archive.is_file())
         with tarfile.open(archive) as package:
             names = package.getnames()
-            expected = {'tms-image.tar', 'compose.yaml', '.env.example', 'platform.txt', 'install.sh', 'SHA256SUMS', 'README.md'}
+            expected = {'tms-image.tar', 'compose.yaml', '.env.example', 'platform.txt', 'install.sh', 'SHA256SUMS', 'README.md', 'VERSION', 'CHANGELOG.md'}
             self.assertEqual(set(names), {'tms-deploy/' + name for name in expected})
             manifest = package.extractfile('tms-deploy/SHA256SUMS').read().decode()
             for line in manifest.splitlines():
@@ -39,17 +40,30 @@ class OfflinePackageTests(unittest.TestCase):
             self.assertTrue(install.startswith(b'#!/usr/bin/env bash\n'))
             self.assertNotIn(b'\r', install)
             self.assertEqual(package.extractfile('tms-deploy/platform.txt').read(), b'linux/amd64\n')
+            self.assertEqual(package.extractfile('tms-deploy/VERSION').read().decode().strip(), VERSION)
+            self.assertIn('tusk-management-system:' + VERSION, package.extractfile('tms-deploy/compose.yaml').read().decode())
+            self.assertNotIn(':latest', package.extractfile('tms-deploy/compose.yaml').read().decode())
+            self.assertIn('v' + VERSION, package.extractfile('tms-deploy/CHANGELOG.md').read().decode())
 
     @unittest.skipUnless(POWERSHELL and shutil.which('tar'), 'PowerShell and tar required')
     def test_build_failure_does_not_produce_deployment_archive(self):
         result = self.export(fail=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertFalse((self.root / 'offline-package/tms-deploy-linux-amd64.tar').exists())
+        self.assertFalse((self.root / f'offline-package/tms-v{VERSION}-linux-amd64.tar').exists())
 
-    def export(self, fail=False):
+    @unittest.skipUnless(POWERSHELL and shutil.which('tar'), 'PowerShell and tar required')
+    def test_invalid_version_does_not_produce_archive(self):
+        result = self.export(version='invalid')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('VERSION must contain', result.stdout + result.stderr)
+        self.assertFalse(list((self.root / 'offline-package').glob('*.tar')))
+
+    def export(self, fail=False, version=None):
         (self.root / 'scripts').mkdir()
-        for relative in ['scripts/Export-Offline.ps1', 'scripts/install-offline.sh', 'compose.offline.yaml', '.env.example', 'OFFLINE.md']:
+        for relative in ['scripts/Export-Offline.ps1', 'scripts/install-offline.sh', 'compose.offline.yaml', '.env.example', 'OFFLINE.md', 'VERSION', 'CHANGELOG.md']:
             shutil.copyfile(ROOT / relative, self.root / relative)
+        if version is not None:
+            (self.root / 'VERSION').write_text(version, encoding='utf8')
         # Simulate a checkout using Windows line endings.
         installer = self.root / 'scripts/install-offline.sh'
         installer.write_bytes(installer.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
@@ -78,10 +92,11 @@ function docker {
     def installer_fixture(self, platform='linux/amd64'):
         shutil.copyfile(ROOT / 'scripts/install-offline.sh', self.root / 'install.sh')
         for name, content in {'tms-image.tar': b'test image', 'compose.yaml': b'services: {}\n',
-                              '.env.example': b'TMS_PORT=8080\n', 'platform.txt': (platform + '\n').encode()}.items():
+                              '.env.example': b'TMS_PORT=8080\n', 'platform.txt': (platform + '\n').encode(),
+                              'VERSION': (VERSION + '\n').encode(), 'CHANGELOG.md': ('# v' + VERSION + '\n').encode()}.items():
             (self.root / name).write_bytes(content)
         manifest = ''.join(hashlib.sha256((self.root / name).read_bytes()).hexdigest() + '  ' + name + '\n'
-                           for name in ['tms-image.tar', 'compose.yaml', '.env.example', 'platform.txt', 'install.sh'])
+                           for name in ['tms-image.tar', 'compose.yaml', '.env.example', 'platform.txt', 'install.sh', 'VERSION', 'CHANGELOG.md'])
         (self.root / 'SHA256SUMS').write_bytes(manifest.encode())
         bin_dir = self.root / 'bin'
         bin_dir.mkdir()
@@ -117,6 +132,7 @@ exit 0
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / '.env').read_bytes(), b'TMS_PORT=9001\nEXISTING_SETTING=yes\n')
         self.assertIn('image load -i tms-image.tar', log)
+        self.assertIn('tusk-management-system:' + VERSION, log)
         self.assertIn('compose up -d --no-build --pull never --force-recreate tms', log)
         self.assertNotIn('compose down', log)
 

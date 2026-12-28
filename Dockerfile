@@ -16,6 +16,7 @@ RUN pip install --no-cache-dir -r requirements-docker.txt \
 COPY --chown=tms:tms *.py ./
 COPY --chown=tms:tms static/ ./static/
 COPY --chown=tms:tms templates/ ./templates/
+COPY --chown=tms:tms VERSION CHANGELOG.md ./
 
 USER tms
 EXPOSE 8000

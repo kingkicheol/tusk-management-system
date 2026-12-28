@@ -1,10 +1,12 @@
 # TMS · Tusk Management System
 
+현재 버전: **v1.0.0** · [패치노트](CHANGELOG.md). 작은 수정은 `1.0.1`, 호환되는 기능 추가는 `1.1.0`, 호환성을 깨는 큰 변경은 `2.0.0`처럼 관리하며 업데이트마다 패치노트를 기록합니다. 버전의 기준 파일은 `VERSION`입니다.
+
 Flask 기반 로봇 운영 시스템입니다. Lothar API와 연동해 운반 작업 지시, 실시간 로봇 위치, 워크벤치 적재 상태와 지도를 제공합니다. 서버 연결 전에는 샘플 워크벤치와 경로가 표시됩니다.
 
 Ubuntu에서 `서버IP:포트`로 접속하려면 [Docker 배포 안내](DEPLOY.md)를 참고하세요. 기본 웹 포트는 8080이며 `.env`의 `TMS_PORT`로 변경할 수 있습니다. 지도·설정·작업 기록은 별도 Docker 볼륨에 저장됩니다.
 
-서버에 인터넷이 없으면 [오프라인 배포](OFFLINE.md)를 사용합니다. 내 PC에 Docker를 설치하지 않아도 GitHub Actions의 **Build offline deployment TAR**를 수동 실행해 배포 TAR을 만들 수 있습니다. 또는 인터넷이 되는 Docker PC에서 `scripts/Export-Offline.ps1`로 생성합니다. 이미지·실행 설정·설치 스크립트가 들어 있는 TAR 하나를 서버로 옮겨 압축을 풀고 `sudo bash install.sh`로 실행합니다.
+서버에 인터넷이 없으면 [오프라인 배포](OFFLINE.md)를 사용합니다. 인터넷이 되는 Docker PC에서 `scripts/Export-Offline.ps1`로 이미지·실행 설정·설치 스크립트가 들어 있는 TAR 하나를 만듭니다. 서버로 옮겨 압축을 풀고 `sudo bash install.sh`로 실행합니다.
 
 ## 실행
 

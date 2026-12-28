@@ -4,6 +4,8 @@
 !/requirements.txt
 !/requirements-docker.txt
 !/Dockerfile
+!/VERSION
+!/CHANGELOG.md
 !/static/
 !/static/**
 !/templates/

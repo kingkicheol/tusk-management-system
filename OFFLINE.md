@@ -1,22 +1,6 @@
 # TAR 하나로 오프라인 배포
 
-GitHub Actions 또는 인터넷이 되는 Docker PC에서 `tms-deploy-linux-amd64.tar` 하나를 만듭니다. 서버로 이 파일만 옮겨 압축을 풀고 `install.sh`를 실행하면 됩니다. 서버에는 Docker Engine과 Docker Compose 플러그인이 설치되어 있어야 합니다. 현재 서버에는 이미 다른 컨테이너가 실행 중이므로 기존 Docker를 사용합니다.
-
-## 내 PC에 Docker 설치 없이 만들기: GitHub Actions
-
-`.github/workflows/offline-package.yml`과 이 배포 스크립트들을 저장소에 올리면 GitHub의 Ubuntu 러너에서 빌드할 수 있습니다. 내 PC의 Docker·WSL 설치는 필요하지 않습니다. 워크플로는 수동 실행만 허용하며 push 때마다 자동 빌드하지 않습니다.
-
-1. GitHub 저장소의 **Actions** 탭을 엽니다.
-2. **Build offline deployment TAR**를 선택합니다.
-3. **Run workflow**에서 `main` 브랜치로 실행합니다.
-4. 완료된 실행 화면의 **Artifacts**에서 `tms-deploy-linux-amd64.tar`를 다운로드합니다.
-5. 아래 3번부터 따라 서버로 파일을 옮기고 설치합니다.
-
-단일 TAR을 그대로 업로드하도록 구성하여 ZIP 안에서 다시 꺼내는 절차가 필요하지 않습니다. 빌드 결과는 7일 보관하며 필요하면 다시 실행해 생성합니다. GitHub Actions가 저장소에서 허용되어 있어야 하며, 비공개 저장소는 계정의 Actions 사용량·요금 설정도 확인하세요. 회사 소스의 클라우드 빌드가 허용되는 환경에서 사용합니다.
-
-워크플로는 서버와 같은 `linux/amd64` 이미지를 빌드하고, TAR 내부 체크섬·설치 스크립트를 검사한 뒤 임시 컨테이너로 TMS 첫 화면 응답까지 검증합니다. Lothar 주소나 인증 토큰을 전달하지 않으며 서버 배포·로봇 명령 실행은 수행하지 않습니다.
-
-참고: [GitHub 호스팅 러너](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [단일 파일 다운로드를 지원하는 upload-artifact](https://github.com/actions/upload-artifact#upload-an-individual-file-unzipped).
+인터넷이 되는 Docker PC에서 `tms-v1.0.0-linux-amd64.tar` 하나를 만듭니다. 서버로 이 파일만 옮겨 압축을 풀고 `install.sh`를 실행하면 됩니다. 서버에는 Docker Engine과 Docker Compose 플러그인이 설치되어 있어야 합니다. 현재 서버에는 이미 다른 컨테이너가 실행 중이므로 기존 Docker를 사용합니다.
 
 ## 1. 서버 플랫폼 확인
 
@@ -38,10 +22,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\Export-Offline.ps1 -Platform 
 
 스크립트가 이미지 빌드, 플랫폼 확인, 이미지 내보내기, 설정·설치 스크립트 복사, SHA256 체크섬 생성, 최종 TAR 포장을 수행합니다. Windows의 Git 설정과 관계없이 설치 스크립트는 Linux용 LF 줄바꿈으로 묶습니다. 실행 정책 우회는 해당 PowerShell 프로세스에만 적용됩니다.
 
-완료 결과는 아래 파일 하나입니다.
+현재 v1.0.0의 완료 결과는 아래 파일 하나입니다. 이후에는 VERSION 값에 따라 파일명의 버전이 바뀝니다. Docker 이미지도 같은 버전 태그를 사용하며, TAR에 VERSION과 패치노트를 함께 포함합니다.
 
 ```text
-offline-package/tms-deploy-linux-amd64.tar
+offline-package/tms-v1.0.0-linux-amd64.tar
 ```
 
 압축 안의 구성:
@@ -55,16 +39,18 @@ tms-deploy/
   install.sh
   SHA256SUMS
   README.md
+  VERSION
+  CHANGELOG.md
 ```
 
-Python·패키지·TMS 코드는 `tms-image.tar` 안에 모두 포함됩니다. 개인 `.env`와 `instance`의 설정·지도·작업 기록은 기본 패키지에 포함하지 않습니다. 생성된 이미지와 TAR은 Git에서 제외합니다. PC에서 직접 빌드하는 경우 Docker가 실행되어 있어야 하며, GitHub Actions로 빌드할 때는 내 PC에 Docker가 필요하지 않습니다.
+Python·패키지·TMS 코드는 `tms-image.tar` 안에 모두 포함됩니다. 개인 `.env`와 `instance`의 설정·지도·작업 기록은 기본 패키지에 포함하지 않습니다. 생성된 이미지와 TAR은 Git에서 제외합니다. 배포 TAR을 만드는 PC에서 Docker가 실행되어 있어야 합니다.
 
 ## 3. TAR 하나를 서버로 옮기기
 
 USB나 SFTP로 TAR을 Ubuntu의 `/home/tusk/apps/`에 복사합니다. PC에서 서버로 SSH 연결이 된다면 PowerShell에서 아래처럼 전송할 수도 있습니다. `서버IP`는 실제 주소로 바꾸세요.
 
 ```powershell
-scp .\offline-package\tms-deploy-linux-amd64.tar tusk@서버IP:/home/tusk/apps/
+scp .\offline-package\tms-v1.0.0-linux-amd64.tar tusk@서버IP:/home/tusk/apps/
 ```
 
 서버에 인터넷이 없어도 PC와 서버 사이의 사내망 연결은 사용할 수 있습니다.
@@ -73,7 +59,7 @@ scp .\offline-package\tms-deploy-linux-amd64.tar tusk@서버IP:/home/tusk/apps/
 
 ```bash
 cd ~/apps
-tar -xf tms-deploy-linux-amd64.tar
+tar -xf tms-v1.0.0-linux-amd64.tar
 cd tms-deploy
 sudo bash install.sh
 ```
@@ -123,7 +109,7 @@ sudo docker compose start tms
 
 ```bash
 cd ~/apps
-tar -xf tms-deploy-linux-amd64.tar
+tar -xf tms-v1.0.0-linux-amd64.tar
 cd tms-deploy
 sudo bash install.sh
 ```
@@ -131,3 +117,12 @@ sudo bash install.sh
 배포 TAR에는 실제 `.env`가 없으므로 기존 포트·인증 설정은 유지됩니다. 같은 Compose 프로젝트명과 이름 있는 볼륨을 사용하여 지도·설정·SQLite 작업 기록도 유지합니다. 데이터가 필요하면 `docker compose down -v`는 사용하지 마세요. 설치 폴더에는 인터넷을 요구하는 일반 compose.yaml 대신 패키지에 들어 있는 오프라인 compose.yaml을 사용합니다.
 
 참고: [Docker 이미지 저장](https://docs.docker.com/reference/cli/docker/image/save/), [이미지 불러오기](https://docs.docker.com/reference/cli/docker/image/load/).
+
+설치한 버전은 아래 명령으로 확인합니다.
+
+```bash
+cat VERSION
+sudo docker compose exec tms cat /app/VERSION
+```
+
+버전 변경 기준과 릴리스 기록은 [패치노트](CHANGELOG.md)를 참고하세요.

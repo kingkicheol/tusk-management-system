@@ -12,10 +12,13 @@ command -v docker >/dev/null 2>&1 || fail 'Docker Engine must already be install
 docker info >/dev/null 2>&1 || fail 'Cannot access Docker. Start the daemon or run: sudo bash install.sh'
 docker compose version >/dev/null 2>&1 || fail 'The Docker Compose plugin must already be installed.'
 
-for file in tms-image.tar compose.yaml .env.example platform.txt SHA256SUMS; do
+for file in tms-image.tar compose.yaml .env.example platform.txt VERSION CHANGELOG.md SHA256SUMS; do
     [[ -f "$file" ]] || fail "Missing package file: $file"
 done
 sha256sum -c SHA256SUMS || fail 'Package checksum mismatch. Transfer the archive again.'
+release_version="$(tr -d '\r\n' < VERSION)"
+[[ "$release_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail 'Invalid release VERSION.'
+image_reference="tusk-management-system:$release_version"
 
 case "$(uname -m)" in
     x86_64) server_platform='linux/amd64' ;;
@@ -31,12 +34,12 @@ if [[ ! -e .env ]]; then
 fi
 docker compose config --quiet
 
-printf 'Loading TMS image...\n'
+printf 'Loading TMS v%s image...\n' "$release_version"
 docker image load -i tms-image.tar
-image_platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' tusk-management-system:latest)"
+image_platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image_reference")"
 [[ "$image_platform" == "$server_platform" ]] || fail "Loaded image platform $image_platform does not match $server_platform."
 
-printf 'Starting TMS...\n'
+printf 'Starting TMS v%s...\n' "$release_version"
 docker compose up -d --no-build --pull never --force-recreate tms
 docker compose ps tms
 printf '\nTMS started. Published address: '
