@@ -27,15 +27,19 @@ class UpdateError(ValueError):
 
 
 class Updater:
-    def __init__(self, deploy, state_dir, key_file, runner=None, project='tusk-management-system'):
+    def __init__(self, deploy, state_dir, key_file, runner=None, project='tusk-management-system',image_repository='tusk-management-system'):
         self.deploy, self.root, self.key_file = Path(deploy).resolve(), Path(state_dir).resolve(), Path(key_file)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.state_file = self.root/'state.json'
         self.runner = runner or subprocess.run
         self.project = project
+        if not re.fullmatch(r'[a-z0-9][a-z0-9._/-]*',image_repository):
+            raise ValueError('Invalid image repository')
+        self.image_repository=image_repository
         self.lock = threading.RLock()
         self.uploading = False
         self.state = json.loads(self.state_file.read_text()) if self.state_file.exists() else {'phase':'idle','message':'업데이트 TAR을 선택하세요.'}
+        self.cleaning = bool(self.state.get('cleanupPending'))
         self.compose = ['docker','compose','--project-name',self.project,'--project-directory',str(self.deploy),'--env-file',str(self.deploy/'.env'),'-f',str(self.deploy/'compose.yaml')]
 
     def run(self, args, *, output=None, input_file=None, timeout=300):
@@ -49,10 +53,23 @@ class Updater:
             with temp.open('w') as out:
                 out.write(json.dumps(self.state, ensure_ascii=False));out.flush();os.fsync(out.fileno())
             os.replace(temp, self.state_file)
+            # Per-job metadata survives the next upload replacing state.json.
+            ident=self.state.get('jobId')
+            job=self.root/str(ident)
+            if ident and not job.is_symlink() and job.resolve().parent==self.root and job.is_dir():
+                record={k:self.state[k] for k in ('jobId','phase','version','previousVersion','oldImage','newImage') if k in self.state}
+                record.update(schema=1,project=self.project,updatedAt=time.time())
+                try:
+                    pending=job/'job.json.tmp'
+                    with pending.open('w') as out:
+                        json.dump(record,out);out.flush();os.fsync(out.fileno())
+                    os.replace(pending,job/'job.json')
+                except OSError:
+                    pass
 
     def status(self):
         with self.lock:
-            return {k:self.state.get(k) for k in ('phase','message','jobId','version','previousVersion','notes') if k in self.state}
+            return {k:self.state.get(k) for k in ('phase','message','jobId','version','previousVersion','notes','cleanup') if k in self.state}
 
     def authorized(self, key):
         try:
@@ -81,7 +98,7 @@ class Updater:
     def upload(self, source, length):
         job=None
         with self.lock:
-            if self.uploading or self.state.get('phase') in ACTIVE | {'validating','recovery_failed'}:
+            if self.uploading or self.cleaning or self.state.get('phase') in ACTIVE | {'validating','recovery_failed'}:
                 raise UpdateError('다른 업데이트를 처리 중입니다.')
             self.uploading = True
         try:
@@ -172,6 +189,7 @@ class Updater:
             if loaded.get('Os')+'/'+loaded.get('Architecture')!=self.state['platform']:
                 raise UpdateError('불러온 이미지 플랫폼이 일치하지 않습니다.')
             image=loaded['Id']
+            self.save(newImage=image)
             self.run(['docker','run','--rm','--network','none','--user','10001:10001','--entrypoint','python',image,'-c',"import pathlib,tempfile;from app import create_app;assert pathlib.Path('/app/VERSION').read_text().strip()=="+repr(self.state['version'])+";d=tempfile.TemporaryDirectory();assert create_app(d.name).test_client().get('/').status_code==200"],timeout=60)
             # Record before stopping so a host restart can recover the old image.
             self.save(phase='stopping',message='진행 중인 웹 요청을 마무리하는 중…',stopped=True)
@@ -187,12 +205,130 @@ class Updater:
             self.save(phase='checking',message='새 버전 정상 실행을 확인하는 중…')
             if not self.healthy(self.state['version']):
                 raise UpdateError('새 버전의 정상 실행을 확인하지 못했습니다.')
-            self.save(phase='succeeded',message='업데이트가 완료되었습니다.',stopped=False,restoreData=False)
+            with self.lock:
+                self.cleaning=True
+                self.save(phase='succeeded',message='업데이트가 완료되었습니다.',stopped=False,restoreData=False,cleanupPending=True)
         except Exception:
             if self.state.get('stopped'):
                 self.rollback()
             else:
                 self.save(phase='failed',message='업데이트 준비에 실패했습니다. 기존 TMS는 유지됩니다.')
+        if self.state.get('phase')=='succeeded':
+            self.cleanup_after_success()
+
+    def managed_jobs(self):
+        result=[]
+        for job in self.root.iterdir():
+            if job.is_symlink() or not job.is_dir() or job.resolve().parent!=self.root:
+                continue
+            try:
+                metadata=job/'job.json'
+                if metadata.is_file() and not metadata.is_symlink():
+                    record=json.loads(metadata.read_text())
+                    if record.get('schema')!=1 or record.get('project')!=self.project or record.get('jobId')!=job.name:
+                        continue
+                else:
+                    # Recognize archives made by the earlier updater, not arbitrary dirs.
+                    if str(uuid.UUID(job.name))!=job.name:
+                        continue
+                    record={}
+                version_file=job/'package'/'VERSION'
+                if (job/'package').is_symlink() or version_file.is_symlink() or not version_file.is_file():
+                    continue
+                version=version_file.read_text().strip()
+                if not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)',version):
+                    continue
+                if record.get('version',version)!=version:
+                    continue
+                result.append((job,version,record))
+            except (OSError,ValueError,TypeError):
+                continue
+        return result
+
+    def cleanup_after_success(self):
+        """Best effort only: a cleanup failure must never roll back a healthy app."""
+        with self.lock:
+            if self.state.get('phase')!='succeeded':
+                return
+            self.cleaning=True
+        report=dict(jobsRemoved=0,backupsRemoved=0,imagesRemoved=0,warnings=0)
+        try:
+            self.cleanup(report)
+        except Exception:
+            report['warnings']+=1
+        finally:
+            try:
+                self.save(cleanupPending=False,cleanup=report,message='업데이트가 완료되었습니다.'+(' 일부 오래된 항목의 정리를 보류했습니다.' if report['warnings'] else ' 오래된 백업과 이미지를 정리했습니다.'))
+            finally:
+                with self.lock:
+                    self.cleaning=False
+
+    def cleanup(self,report):
+        if self.state.get('phase')!='succeeded':
+            return
+        current,_,info=self.current()
+        if current!=self.state.get('version') or not info.get('State',{}).get('Running'):
+            raise UpdateError('실행 중인 버전이 달라 정리를 보류했습니다.')
+        keep_versions={current,self.state['previousVersion']}
+        keep_images={info['Image'],self.state.get('oldImage'),self.state.get('newImage')}
+        jobs=self.managed_jobs()
+        current_job=self.root/self.state['jobId']
+        previous=[entry for entry in jobs if entry[1]==self.state['previousVersion'] and entry[0]!=current_job]
+        previous_job=max(previous,key=lambda e:e[2].get('updatedAt',e[0].stat().st_mtime))[0] if previous else None
+        known_images={record.get(field) for _,_,record in jobs for field in ('oldImage','newImage')}
+        for job,version,record in jobs:
+            if job==current_job:
+                continue
+            # Never discard unresolved recovery evidence or traverse linked paths.
+            if record.get('phase') in ACTIVE | {'recovery_failed'}:
+                report['warnings']+=1;continue
+            try:
+                if job.is_symlink() or job.resolve().parent!=self.root or any(p.is_symlink() or (hasattr(p,'is_junction') and p.is_junction()) for p in job.rglob('*')):
+                    report['warnings']+=1;continue
+                if job==previous_job:
+                    # This job installed the previous version, so its data backup
+                    # belongs to an older version. The current job holds rollback data.
+                    backup_version=record.get('previousVersion')
+                    if backup_version not in keep_versions:
+                        for name in ('data.tar','data.tar.tmp','previous.env'):
+                            path=job/name
+                            if path.is_file():path.unlink();report['backupsRemoved']+=1
+                else:
+                    shutil.rmtree(job);report['jobsRemoved']+=1
+            except OSError:
+                report['warnings']+=1
+        # One failed container inventory means no image deletions at all.
+        containers=self.run(['docker','container','ls','--all','--quiet','--no-trunc']).split()
+        used=set()
+        if any(not re.fullmatch(r'[a-f0-9]{12,64}',ident) for ident in containers):
+            raise UpdateError('컨테이너 목록을 확인할 수 없습니다.')
+        for start in range(0,len(containers),50):
+            rows=json.loads(self.run(['docker','container','inspect',*containers[start:start+50]]))
+            if len(rows)!=len(containers[start:start+50]) or any(not isinstance(row.get('Image'),str) for row in rows):
+                raise UpdateError('컨테이너 이미지 참조를 확인할 수 없습니다.')
+            used.update(row['Image'] for row in rows)
+        candidates={ident for ident in known_images if isinstance(ident,str) and re.fullmatch(r'sha256:[0-9a-f]{64}',ident)}
+        listing=self.run(['docker','image','ls','--filter','reference='+self.image_repository+':*','--no-trunc','--format','{{json .}}'])
+        for line in listing.splitlines():
+            row=json.loads(line)
+            if row.get('Repository')==self.image_repository and re.fullmatch(r'\d+\.\d+\.\d+',row.get('Tag','')):
+                candidates.add(row['ID'])
+        for ident in candidates-keep_images-used:
+            if not re.fullmatch(r'sha256:[0-9a-f]{64}',ident):
+                continue
+            try:
+                rows=json.loads(self.run(['docker','image','inspect',ident]))
+                if len(rows)!=1 or rows[0].get('Id')!=ident:
+                    report['warnings']+=1;continue
+                tags=rows[0].get('RepoTags') or []
+                if any(not re.fullmatch(re.escape(self.image_repository)+r':\d+\.\d+\.\d+',tag) or tag.split(':')[-1] in keep_versions for tag in tags):
+                    continue
+                # Non-force ID removal also refuses images newly referenced by a
+                # container or sharing multiple tags. Never use global prune.
+                self.run(['docker','image','rm','--no-prune',ident])
+                report['imagesRemoved']+=1
+            except Exception:
+                report['warnings']+=1
 
     def rollback(self):
         job=self.root/self.state['jobId']
@@ -219,6 +355,8 @@ class Updater:
         if self.state.get('phase') in ACTIVE | {'validating'}:
             if self.state.get('stopped'):self.rollback()
             else:self.save(phase='failed',message='업데이트 준비가 중단되었습니다. TAR을 다시 선택하세요.')
+        elif self.state.get('phase')=='succeeded' and self.state.get('cleanupPending'):
+            self.cleanup_after_success()
 
 
 def handler(updater):

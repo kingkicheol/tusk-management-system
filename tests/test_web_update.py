@@ -97,7 +97,9 @@ class UpdateAgentTests(unittest.TestCase):
         return SimpleNamespace(stdout=out)
 
     def test_success_preserves_configuration_and_only_recreates_tms(self):
-        self.agent.perform()
+        with patch.object(self.agent,'cleanup_after_success') as cleanup:
+            self.agent.perform()
+        cleanup.assert_called_once()
         self.assertEqual(self.agent.status()['phase'],'succeeded')
         env=(self.deploy/'.env').read_text();self.assertIn('TMS_PORT=9001',env);self.assertIn('KEEP=yes',env);self.assertIn('TMS_IMAGE=tusk-management-system:1.3.0',env)
         commands=[a for a,_ in self.commands]
@@ -117,7 +119,9 @@ class UpdateAgentTests(unittest.TestCase):
 
     def test_preflight_failure_never_stops_running_tms(self):
         self.fail=lambda a:a[:3]==['docker','image','load']
-        self.agent.perform();self.assertEqual(self.agent.status()['phase'],'failed')
+        with patch.object(self.agent,'cleanup_after_success') as cleanup:
+            self.agent.perform()
+        cleanup.assert_not_called();self.assertEqual(self.agent.status()['phase'],'failed')
         self.assertFalse(any('stop' in a for a,_ in self.commands))
 
     def test_backup_failure_restarts_old_without_restoring_incomplete_backup(self):
