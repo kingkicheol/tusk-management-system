@@ -148,3 +148,10 @@ body{display:block}main{width:100%;height:100dvh}#settings-panel{position:fixed;
 #close-background-settings{border:0;background:transparent;padding:0 4px;color:#94a8be;font-size:25px}
 #background-settings-dialog #alignment-form{margin:0}#background-settings-dialog #alignment-form>label{margin-bottom:17px}
 #task-list-message:empty{display:none}
+
+#open-system-update{width:100%}#system-update-dialog{width:min(520px,calc(100vw - 32px));max-height:calc(100dvh - 48px);overflow-y:auto;padding:24px;background:#fff;color:#304958;border:1px solid #dce5eb;border-radius:15px;box-shadow:0 20px 80px #15344930;color-scheme:light}
+#system-update-dialog::backdrop{background:#11263766}#system-update-dialog label{display:block;color:#738b99;margin:18px 0 12px}
+#system-update-dialog input{background:#fff;color:#304958;border-color:#d3e1e8}#system-update-dialog input[type=file]{display:block;margin-top:10px;width:100%}
+#system-update-dialog #close-system-update{border:0;background:none;color:#8193a0;font-size:25px;padding:0 4px}#update-versions{color:#738b99}
+#update-message{line-height:1.7;overflow-wrap:anywhere}#update-message.error{color:#ba4a3d}#update-notes{max-height:230px;overflow:auto;white-space:pre-wrap;background:#f2f7fa;color:#5a7282;padding:12px;font:inherit;line-height:1.7;border-radius:7px}
+#update-progress{width:100%;margin-top:15px;accent-color:#50d6bb}#system-update-dialog button:disabled{opacity:.45;cursor:not-allowed}

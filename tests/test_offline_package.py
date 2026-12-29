@@ -30,7 +30,7 @@ class OfflinePackageTests(unittest.TestCase):
         self.assertTrue(archive.is_file())
         with tarfile.open(archive) as package:
             names = package.getnames()
-            expected = {'tms-image.tar', 'compose.yaml', '.env.example', 'platform.txt', 'install.sh', 'SHA256SUMS', 'README.md', 'VERSION', 'CHANGELOG.md'}
+            expected = {'tms-image.tar', 'compose.yaml', '.env.example', 'platform.txt', 'install.sh', 'SHA256SUMS', 'README.md', 'VERSION', 'CHANGELOG.md', 'updater-agent.py', 'updater-package.py', 'install-updater.sh'}
             self.assertEqual(set(names), {'tms-deploy/' + name for name in expected})
             manifest = package.extractfile('tms-deploy/SHA256SUMS').read().decode()
             for line in manifest.splitlines():
@@ -60,7 +60,8 @@ class OfflinePackageTests(unittest.TestCase):
 
     def export(self, fail=False, version=None):
         (self.root / 'scripts').mkdir()
-        for relative in ['scripts/Export-Offline.ps1', 'scripts/install-offline.sh', 'compose.offline.yaml', '.env.example', 'OFFLINE.md', 'VERSION', 'CHANGELOG.md']:
+        (self.root / 'updater').mkdir()
+        for relative in ['scripts/Export-Offline.ps1', 'scripts/install-offline.sh', 'scripts/install-updater.sh', 'updater/agent.py', 'updater/package.py', 'compose.offline.yaml', '.env.example', 'OFFLINE.md', 'VERSION', 'CHANGELOG.md']:
             shutil.copyfile(ROOT / relative, self.root / relative)
         if version is not None:
             (self.root / 'VERSION').write_text(version, encoding='utf8')

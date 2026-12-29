@@ -2,7 +2,7 @@ name: tusk-management-system
 
 services:
   tms:
-    image: tusk-management-system:latest
+    image: ${TMS_IMAGE:-tusk-management-system:latest}
     build:
       context: .
     ports:
@@ -14,6 +14,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - tms-data:/app/instance
+      - "${TMS_UPDATER_SOCKET_DIR:-./updater-disabled}:/run/tms-updater:ro"
     restart: unless-stopped
     init: true
     stop_grace_period: 125s

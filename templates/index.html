@@ -27,6 +27,8 @@
   <div class="section-title background-heading">BACKGROUND MAP<button id="open-background-settings" type="button" aria-label="배경 지도 설정 열기" title="배경 지도 설정" aria-haspopup="dialog">⚙</button></div>
   <label class="upload">＋ 지도 파일 넣기<input id="upload" type="file" accept=".zip,.png,.jpg,.jpeg,.webp,.bmp,.pgm,.ppm"></label>
   <p class="hint">SLAM ZIP · PNG · JPG · PGM / 최대 20MB</p>
+  <div class="section-title">SYSTEM UPDATE <span id="settings-version"></span></div>
+  <button id="open-system-update" type="button" aria-haspopup="dialog">TAR 파일로 업데이트</button>
   <div class="aside-footer">LOTHAR V5.8 API · 지도 / 작업 전송</div>
 </aside>
 <dialog id="background-settings-dialog" aria-labelledby="background-settings-heading">
@@ -37,6 +39,17 @@
     <label>회전 (도, 반시계 방향)<input id="rotation" type="number" step="any" value="0" required></label>
     <div class="row"><button type="submit">배경 배치 저장</button><button id="remove-bg" type="button">배경 삭제</button></div>
   </form>
+</dialog>
+<dialog id="system-update-dialog" aria-labelledby="system-update-heading">
+  <div class="task-list-heading"><h2 id="system-update-heading">TMS 업데이트</h2><button id="close-system-update" type="button" aria-label="업데이트 창 닫기">×</button></div>
+  <p id="update-versions"></p>
+  <label>업데이트 키<input id="update-key" type="password" autocomplete="new-password" maxlength="256"></label>
+  <label>배포 TAR<input id="update-file" type="file" accept=".tar"></label>
+  <button id="inspect-update" type="button">업로드 · 파일 검사</button>
+  <progress id="update-progress" max="100" value="0" hidden aria-label="업로드 진행률"></progress>
+  <p id="update-message" role="status" aria-live="polite"></p>
+  <pre id="update-notes" hidden></pre>
+  <button id="apply-update" class="primary" type="button" disabled>업데이트 시작</button>
 </dialog>
 <main>
   <header><div><div class="eyebrow">TMS · TUSK MANAGEMENT SYSTEM</div><h1 id="map-title">샘플 작업장</h1></div><div class="header-actions"><button id="fit">전체 보기 ↗</button><button id="open-settings" type="button" aria-label="설정 열기" aria-controls="settings-panel" aria-expanded="false" title="설정">⚙</button></div></header>
@@ -114,6 +127,8 @@
 <script src="/static/task_list.js"></script>
 <script src="/static/task_edit.js"></script>
 <script src="/static/target_search.js"></script>
+<script src="/static/modal_dismiss.js"></script>
+<script src="/static/system_update.js"></script>
 <script src="/static/robot_move.js"></script>
 <script src="/static/lothar_auth.js"></script>
 </body></html>

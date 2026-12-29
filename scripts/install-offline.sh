@@ -32,6 +32,17 @@ package_platform="$(tr -d '\r\n' < platform.txt)"
 if [[ ! -e .env ]]; then
     (umask 077; cp .env.example .env)
 fi
+
+if [[ -f updater-agent.py && -f updater-package.py && -f install-updater.sh ]]; then
+    python3 - "$image_reference" <<'PY'
+import pathlib, sys
+p=pathlib.Path('.env')
+lines=[line for line in p.read_text().splitlines() if not line.startswith('TMS_IMAGE=')]
+lines.append('TMS_IMAGE='+sys.argv[1])
+p.write_text('\n'.join(lines)+'\n');p.chmod(0o600)
+PY
+    bash ./install-updater.sh "$PWD"
+fi
 docker compose config --quiet
 
 printf 'Loading TMS v%s image...\n' "$release_version"

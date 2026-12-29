@@ -27,6 +27,7 @@ from task_control import TaskControl, CancelError
 from task_edit import TaskEdit, EditError
 from robot_move import RobotMove, MoveError
 from lothar_auth import LotharAuth, AuthError, lothar_web_url
+from update_client import UpdateClient, UpdateClientError, MAX_UPLOAD, ACTIVE_PHASES
 
 ROOT = Path(__file__).resolve().parent
 API_SCHEME = "http"
@@ -75,6 +76,46 @@ def create_app(data_dir=None):
         temp.replace(config_file)
 
     lothar_auth = LotharAuth(settings)
+    update_client = UpdateClient()
+
+    @app.before_request
+    def update_guard():
+        if request.path == '/api/update/upload':
+            request.max_content_length = MAX_UPLOAD
+        if request.method in ('POST','PUT','DELETE','PATCH') and request.path.startswith('/api/') and not request.path.startswith('/api/update/'):
+            state = update_client.status()
+            if state.get('phase') in ACTIVE_PHASES:
+                return jsonify(error='TMS 업데이트 중입니다. 완료 후 다시 시도하세요.', submitted=False, retryable=True), 423
+
+    @app.get('/api/version')
+    def release_version():
+        return jsonify(version=(ROOT/'VERSION').read_text().strip())
+
+    @app.get('/api/update/status')
+    def update_status():
+        return jsonify(currentVersion=(ROOT/'VERSION').read_text().strip(), **update_client.status())
+
+    @app.post('/api/update/upload')
+    @app.post('/api/update/apply')
+    def update_request():
+        origin = request.headers.get('Origin')
+        if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+            return jsonify(error='다른 사이트에서 보낸 업데이트 요청은 허용하지 않습니다.'), 403
+        key = request.headers.get('X-TMS-Update-Key','')
+        if not key:
+            return jsonify(error='관리자 업데이트 키를 입력하세요.'), 403
+        try:
+            if request.path.endswith('/upload'):
+                if request.mimetype != 'application/octet-stream' or not request.content_length or not 0 < request.content_length <= MAX_UPLOAD:
+                    return jsonify(error='1GB 이하의 배포 TAR을 선택하세요.'), 400
+                update_client.call('/authorize',key=key)
+                return jsonify(update_client.call('/upload',stream=request.stream,length=request.content_length,key=key))
+            body=request.get_json(silent=True)
+            if not isinstance(body,dict) or not isinstance(body.get('jobId'),str) or len(body['jobId'])>100:
+                return jsonify(error='검사한 업데이트 파일을 확인하세요.'), 400
+            return jsonify(update_client.call('/apply',payload={'jobId':body['jobId']},key=key))
+        except UpdateClientError as exc:
+            return jsonify(error=str(exc)), exc.status
 
     def rpc(path, payload=None, cfg=None):
         cfg = cfg or settings()
@@ -132,7 +173,7 @@ def create_app(data_dir=None):
 
     @app.errorhandler(413)
     def too_large(exc):
-        return jsonify(error="파일은 20MB 이하로 올려주세요."), 413
+        return jsonify(error='업데이트 TAR은 1GB 이하로 올려주세요.' if request.path=='/api/update/upload' else '파일은 20MB 이하로 올려주세요.'), 413
 
     @app.errorhandler(HTTPError)
     @app.errorhandler(URLError)
@@ -163,7 +204,7 @@ def create_app(data_dir=None):
 
     @app.after_request
     def auth_no_cache(response):
-        if request.path.startswith('/api/lothar-auth') or request.path == '/api/task-edit':
+        if request.path.startswith(('/api/lothar-auth','/api/update/')) or request.path in ('/api/task-edit','/api/version'):
             response.headers['Cache-Control'] = 'no-store'
             response.headers['Pragma'] = 'no-cache'
         return response

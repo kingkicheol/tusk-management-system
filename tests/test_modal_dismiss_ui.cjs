@@ -1,0 +1,13 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const handlers={};let panelClosed=0,listClosed=0;
+const panel={hidden:false,contains:t=>t.insidePanel};
+const dialog={addEventListener:(name,fn)=>handlers['dialog-'+name]=fn,getBoundingClientRect:()=>({left:100,right:500,top:100,bottom:400}),close:()=>listClosed++};
+const c=vm.createContext({$:id=>id==='task-panel'?panel:dialog,taskSending:false,taskListCancelId:null,taskEditSending:false,closeTaskPanel(){panelClosed++;},document:{addEventListener:(name,fn)=>handlers[name]=fn}});
+vm.runInContext(fs.readFileSync('static/modal_dismiss.js','utf8'),c);
+handlers.pointerdown({target:{insidePanel:false,closest:()=>null}});assert.equal(panelClosed,1);
+handlers.pointerdown({target:{insidePanel:false,closest:()=>({})}});assert.equal(panelClosed,1,'Map target selection must keep Pick/Drop open');
+c.taskSending=true;handlers.pointerdown({target:{insidePanel:false,closest:()=>null}});assert.equal(panelClosed,1);
+handlers['dialog-click']({target:dialog,clientX:50,clientY:50});assert.equal(listClosed,1);
+handlers['dialog-click']({target:dialog,clientX:110,clientY:110});assert.equal(listClosed,1,'Padding clicks are inside the modal');
+c.taskListCancelId='T1';handlers['dialog-click']({target:dialog,clientX:50,clientY:50});assert.equal(listClosed,1);
+console.log('Modal outside clicks: close/reset, map selection preservation, padding and active request guards passed.');

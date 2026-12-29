@@ -55,7 +55,10 @@ foreach ($entry in @(
     @('scripts/install-offline.sh', 'install.sh'),
     @('OFFLINE.md', 'README.md'),
     @('VERSION', 'VERSION'),
-    @('CHANGELOG.md', 'CHANGELOG.md')
+    @('CHANGELOG.md', 'CHANGELOG.md'),
+    @('updater/agent.py', 'updater-agent.py'),
+    @('updater/package.py', 'updater-package.py'),
+    @('scripts/install-updater.sh', 'install-updater.sh')
 )) {
     $content = [System.IO.File]::ReadAllText((Join-Path $projectRoot $entry[0])).Replace("`r`n", "`n").Replace("`r", "`n")
     if ($entry[1] -eq 'compose.yaml') {
@@ -66,7 +69,7 @@ foreach ($entry in @(
 }
 [System.IO.File]::WriteAllText((Join-Path $payloadDirectory 'platform.txt'), $Platform + "`n", [System.Text.Encoding]::ASCII)
 
-$payloadFiles = @('tms-image.tar', 'compose.yaml', '.env.example', 'platform.txt', 'install.sh', 'README.md', 'VERSION', 'CHANGELOG.md')
+$payloadFiles = @('tms-image.tar', 'compose.yaml', '.env.example', 'platform.txt', 'install.sh', 'README.md', 'VERSION', 'CHANGELOG.md', 'updater-agent.py', 'updater-package.py', 'install-updater.sh')
 $checksums = foreach ($filename in $payloadFiles) {
     $digest = (Get-FileHash -LiteralPath (Join-Path $payloadDirectory $filename) -Algorithm SHA256).Hash.ToLowerInvariant()
     "$digest  $filename"
