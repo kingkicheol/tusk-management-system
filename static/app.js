@@ -3,7 +3,7 @@ const NS = 'http://www.w3.org/2000/svg';
 const TYPES = {1:'일반 포인트',10:'충전 포인트',40:'워크벤치',41:'버퍼 포인트',42:'저장 위치',50:'경유 포인트'};
 let config = {}, data = {mapDataList:[],mapLineList:[]}, points = [], imageSize = null;
 let mapAreas=[];
-let view = {x:-2,y:-16,w:36,h:20}, drag = null, selected = null, busy = false, sample = true;
+let view = {x:-2,y:-16,w:36,h:20}, drag = null, selected = null, busy = false, sample = false;
 let currentMap = '', taskConfigs = [], configMap = '', configHost = '', taskSending = false, taskFinished = false, taskBlocked = false;
 let nextTaskSlot='pick';
 let selectionError='';
@@ -256,15 +256,25 @@ async function loadMap() {
   loaded(`조회 완료 · ${new Date().toLocaleTimeString('ko-KR')} · 지도에 설정된 직선·곡선 경로를 표시합니다.`);
 }
 async function connect() {
+  if(!config.host){disconnected();return;}
+  try {
   status('서버에서 지도 목록을 조회하는 중입니다…');
   const names=await api('/api/maps'),select=$('map-select'),previous=select.value;select.replaceChildren();
   if(!names.length) {const opt=document.createElement('option');opt.value='';opt.textContent='등록된 지도 없음';select.append(opt);throw Error('서버에 등록된 지도가 없습니다.');}
   for(const name of names) {const opt=document.createElement('option');opt.value=name;opt.textContent=name;select.append(opt);}
   if(names.includes(previous)) select.value=previous;
   await loadMap();
+  } catch(error) {disconnected();throw error;}
+}
+function disconnected() {
+  sample=false;currentMap='';data={mapDataList:[],mapLineList:[],mapAreaList:[]};taskConfigs=[];configMap='';
+  $('mode').textContent='서버 연결 없음';$('map-title').textContent='서버 연결 없음';
+  $('map-select').replaceChildren(new Option('서버 연결 없음',''));
+  loaded('서버 연결 없음');
 }
 async function saveSettings(values) {config=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});if(typeof refreshLotharAuth==='function')refreshLotharAuth();}
 async function demo() {
+  if(config.sampleEnabled===false){disconnected();return;}
   data=await api('/api/demo');sample=true;currentMap='';taskConfigs=[];configMap='';$('mode').textContent='샘플 모드';$('map-title').textContent='샘플 작업장';
   loaded('샘플 데이터입니다. 실제 작업장 정보는 서버 주소를 저장하고 연결하면 표시됩니다.');
 }
@@ -273,8 +283,8 @@ $('alignment-form').addEventListener('submit',e=>{e.preventDefault();run(async()
 $('open-background-settings').onclick=()=>$('background-settings-dialog').showModal();
 $('close-background-settings').onclick=()=>$('background-settings-dialog').close();
 $('map-select').addEventListener('change',()=>run(loadMap));
-$('refresh').onclick=()=>run(sample?(config.host?connect:demo):loadMap);
-$('demo').onclick=()=>run(demo);
+$('refresh').onclick=()=>run(config.host?connect:config.sampleEnabled===false?disconnected:demo);
+if($('demo'))$('demo').onclick=()=>run(demo);
 $('upload').addEventListener('change',e=>{const file=e.target.files[0];if(!file)return;run(async()=>{const form=new FormData();form.append('file',file);const result=await api('/api/background',{method:'POST',body:form});config=result.settings||{...config,hasBackground:true};for(const k of ['resolution','originX','originY','rotation'])$(k).value=config[k];await loadBackground();fit();status(result.mapInfo?'SLAM ZIP을 변환해 배경에 적용했습니다.':'배경 지도를 등록했습니다.');});e.target.value='';});
 $('remove-bg').onclick=()=>run(async()=>{await api('/api/background',{method:'DELETE'});config.hasBackground=false;await loadBackground();fit();status('배경 지도를 삭제했습니다.');});
 for(const id of ['show-background','show-lines','show-points','show-labels'])$(id).onchange=layers;
@@ -465,10 +475,11 @@ $('task-form').addEventListener('submit',async e=>{
 async function initializeWorkspace() {
   config=await api('/api/settings');
   for(const k of ['host','resolution','originX','originY','rotation'])$(k).value=config[k];
-  sample=!config.host;
+  sample=!config.host&&config.sampleEnabled!==false;
   if(typeof resetTaskOverview==='function')resetTaskOverview();
   await loadBackground();
   if(config.host)await connect();
-  else await demo();
+  else if(config.sampleEnabled!==false)await demo();
+  else disconnected();
 }
 run(initializeWorkspace);

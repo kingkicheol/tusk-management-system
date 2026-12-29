@@ -5,7 +5,7 @@
 <aside id="settings-panel" role="dialog" aria-modal="false" aria-label="지도 설정" hidden>
   <button id="close-settings" type="button" aria-label="설정 닫기">×</button>
   <div class="brand"><span class="logo">T</span><div>TMS <small>TUSK MANAGEMENT SYSTEM</small></div></div>
-  <div class="section-title">CONNECTION <span id="mode">샘플 모드</span></div>
+  <div class="section-title">CONNECTION <span id="mode">서버 연결 없음</span></div>
   <form id="server-form">
     <label>서버 IP / 호스트<input id="host" placeholder="예: 192.168.1.100" autocomplete="off"></label>
     <button class="primary" type="submit">설정 저장 · 연결</button>
@@ -23,7 +23,7 @@
     <p class="lothar-auth-note">이 TMS 서버에서 공유하는 로그인입니다.<br>비밀번호 저장 안 함 · 서버 재시작 시 다시 로그인</p>
   </section>
   <label class="map-label">지도<select id="map-select"><option value="">서버 연결 후 선택</option></select></label>
-  <div class="row"><button id="refresh">새로고침</button><button id="demo">샘플 보기</button></div>
+  <div class="row"><button id="refresh">새로고침</button>{% if sample_enabled %}<button id="demo">샘플 보기</button>{% endif %}</div>
   <div class="section-title background-heading">BACKGROUND MAP<button id="open-background-settings" type="button" aria-label="배경 지도 설정 열기" title="배경 지도 설정" aria-haspopup="dialog">⚙</button></div>
   <label class="upload">＋ 지도 파일 넣기<input id="upload" type="file" accept=".zip,.png,.jpg,.jpeg,.webp,.bmp,.pgm,.ppm"></label>
   <p class="hint">SLAM ZIP · PNG · JPG · PGM / 최대 20MB</p>
@@ -52,7 +52,7 @@
   <button id="apply-update" class="primary" type="button" disabled>업데이트 시작</button>
 </dialog>
 <main>
-  <header><div><div class="eyebrow">TMS · TUSK MANAGEMENT SYSTEM</div><h1 id="map-title">샘플 작업장</h1></div><div class="header-actions"><button id="fit">전체 보기 ↗</button><button id="open-settings" type="button" aria-label="설정 열기" aria-controls="settings-panel" aria-expanded="false" title="설정">⚙</button></div></header>
+  <header><div><div class="eyebrow">TMS · TUSK MANAGEMENT SYSTEM</div><h1 id="map-title">서버 연결 없음</h1></div><div class="header-actions"><button id="fit">전체 보기 ↗</button><button id="open-settings" type="button" aria-label="설정 열기" aria-controls="settings-panel" aria-expanded="false" title="설정">⚙</button></div></header>
   <div id="status" role="status" aria-live="polite" hidden></div>
   <div class="workspace">
     <section id="task-overview" class="task-overview" aria-labelledby="task-overview-heading">

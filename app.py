@@ -52,6 +52,7 @@ def create_app(data_dir=None):
     app = Flask(__name__)
     app.config['TEMPLATES_AUTO_RELOAD'] = True
     app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
+    app.config['SAMPLE_ENABLED'] = os.environ.get('TMS_ENABLE_SAMPLE','1') == '1'
     app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024
     store = Path(data_dir) if data_dir else ROOT / "instance"
     store.mkdir(parents=True, exist_ok=True)
@@ -68,7 +69,7 @@ def create_app(data_dir=None):
         db.execute('CREATE TABLE IF NOT EXISTS submissions (task_id TEXT PRIMARY KEY, payload TEXT NOT NULL, state TEXT NOT NULL, response TEXT)')
 
     def settings():
-        return DEFAULTS | (json.loads(config_file.read_text(encoding="utf-8")) if config_file.exists() else {}) | {"scheme": API_SCHEME, "port": API_PORT}
+        return DEFAULTS | (json.loads(config_file.read_text(encoding="utf-8")) if config_file.exists() else {}) | {"scheme": API_SCHEME, "port": API_PORT, "sampleEnabled": app.config['SAMPLE_ENABLED']}
 
     def save(cfg):
         temp = config_file.with_suffix(".tmp")
@@ -183,7 +184,7 @@ def create_app(data_dir=None):
 
     @app.get("/")
     def index():
-        return render_template("index.html")
+        return render_template("index.html",sample_enabled=app.config['SAMPLE_ENABLED'])
 
     robot_feed = RobotFeed(settings, rpc, token_provider=lothar_auth.token)
     storage_feed = StorageFeed(settings, rpc)
@@ -415,7 +416,7 @@ def create_app(data_dir=None):
                 raise ValueError("시간 제한(0~60초), 양수 해상도와 유효한 좌표를 입력하세요.")
             save(cfg)
             lothar_auth.token(cfg)
-        return jsonify(cfg | {"hasBackground": background.exists()})
+        return jsonify(cfg | {"hasBackground": background.exists(), "sampleEnabled": app.config['SAMPLE_ENABLED']})
 
     @app.get("/api/maps")
     def maps():
@@ -566,7 +567,6 @@ def create_app(data_dir=None):
         output.seek(0)
         return send_file(output, mimetype="image/png", max_age=0)
 
-    @app.get("/api/demo")
     def demo():
         points, lines, areas = [], [], []
         def point(code, x, y, kind):
@@ -592,6 +592,8 @@ def create_app(data_dir=None):
         lines.append(dict(lineCode="LC", nodeStart="500000", nodeEnd="CHARGE-1"))
         return jsonify(mapDataList=points, mapLineList=lines, mapAreaList=areas)
 
+    if app.config['SAMPLE_ENABLED']:
+        app.add_url_rule('/api/demo','demo',demo)
     return app
 
 

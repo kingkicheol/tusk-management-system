@@ -49,10 +49,11 @@ async function loadTaskList() {
     if(sample) {
       const now=Date.now();
       packet={tasks:page===1?[['blue','진행 중'],['yellow','대기 중'],['green','완료'],['red','취소'],['red','강제완료']].map(([indicator,statusLabel],i)=>({taskId:`DEMO-${i}`,indicator,statusLabel,pick:i?'t1':'a1',drop:'b1',config:'DEF',robotId:'DEMO-01',createTime:now-60000,startTime:i===1?null:now-30000,endTime:i>1?now:null,canCancel:false})):[],hasMore:false};
-    } else packet=await api(`/api/task-list?page=${page}`);
+    } else if(typeof config!=='undefined'&&!config.host)packet={tasks:[],hasMore:false,disconnected:true};
+    else packet=await api(`/api/task-list?page=${page}`);
     if(request!==taskListRequest||scope!==activeTaskOverviewScope()||!$('task-list-dialog').open)return;
     if(!Array.isArray(packet.tasks))throw Error('태스크 목록 응답이 올바르지 않습니다.');
-    renderTaskList(packet.tasks);taskListMore=packet.hasMore===true;taskListLoaded=true;message.textContent=sample?'샘플 목록':'';
+    renderTaskList(packet.tasks);taskListMore=packet.hasMore===true;taskListLoaded=true;message.textContent=packet.disconnected?'서버 연결 없음':sample?'샘플 목록':'';
     $('task-list-content').classList.remove('task-list-stale');
   } catch(error) {
     if(request!==taskListRequest||scope!==activeTaskOverviewScope()||!$('task-list-dialog').open)return;

@@ -48,7 +48,7 @@ function renderTaskOverview(packet) {
     const root=$(`overview-${section}`);
     $(`overview-${section}-section`).classList.toggle('overview-stale',Boolean(errors[section]));
     root.title=errors[section]||'';
-    const emptyText=errors[section]&&!updated[section]?'조회하지 못했습니다.':empty[section];
+    const emptyText=!sample&&typeof config!=='undefined'&&!config.host?'서버 연결 없음':errors[section]&&!updated[section]?'조회하지 못했습니다.':empty[section];
     const contentKey=JSON.stringify([entries[section],entries[section].length?'':emptyText]);
     if(overviewContentKeys[section]!==contentKey) {
       root.replaceChildren();overviewContentKeys[section]=contentKey;
@@ -99,6 +99,8 @@ async function pollTaskOverview() {
     } else if(config.host) {
       const packet=await api('/api/task-overview');
       if(scope===activeTaskOverviewScope())renderTaskOverview(packet);
+    } else {
+      renderTaskOverview({completed:null,running:[],next:null,errors:{},updatedAt:{}});
     }
   } catch(error) {
     if(scope!==activeTaskOverviewScope())return;
