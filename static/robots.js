@@ -20,8 +20,11 @@ function robotTargetLayer() {
   return layer;
 }
 function selectRobot(id) {
+  if(typeof moveSending!=='undefined'&&moveSending)return;
   selectedRobotId=id;
   for(const m of robotModels.values())m.root.classList.toggle('robot-selected',m.info.id===id);
+  if(typeof updateMoveMenu==='function')updateMoveMenu();
+  if(typeof updateMoveDialog==='function')updateMoveDialog();
 }
 function activeRobotScope() { return sample?'sample':`${config.host}|${currentMap}|${data.mapId??data.id??''}`; }
 function resetRobotLayer() {

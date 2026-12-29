@@ -182,7 +182,7 @@ function layers() {
   for(const label of areaLayer().querySelectorAll('.map-area-label'))label.style.display=$('show-labels').checked?'':'none';
 }
 function detail(point,element) {
-  if(taskSending) return;
+  if(taskSending||(typeof moveSending!=='undefined'&&moveSending)) return;
   if(typeof selectRobot==='function')selectRobot(null);
   if(point.dataType===40) { chooseWorkbench(point); return; }
   if(selected) selected.classList.remove('selected');
@@ -194,6 +194,7 @@ function detail(point,element) {
   }
 }
 function render() {
+  if(typeof resetMoveContext==='function')resetMoveContext();
   if(typeof resetTaskOverview==='function') resetTaskOverview();
   if(typeof resetRobotLayer==='function') resetRobotLayer();
   resetTask(); $('task-panel').hidden=true;
@@ -225,7 +226,7 @@ function render() {
       const title=svg('title',{},shape);title.textContent=`${pointName(p)} · ID: ${p.dataCode} · (${p.x}, ${p.y})`;
     }
     shape.addEventListener('click',()=>detail(p,shape));
-    if(p.dataType===40)shape.addEventListener('contextmenu',event=>{if(typeof openStockMenu==='function')openStockMenu(event,'workbench',stationNames(p));});
+    shape.addEventListener('contextmenu',event=>{if(typeof openStockMenu==='function')openStockMenu(event,p.dataType===40?'workbench':'point',p.dataType===40?stationNames(p):[],p);});
     shape.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();detail(p,shape);}});
     $('points-layer').append(shape);
     if(![1,10,50].includes(p.dataType)) {
@@ -262,13 +263,15 @@ async function connect() {
   if(names.includes(previous)) select.value=previous;
   await loadMap();
 }
-async function saveSettings(values) {config=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});}
+async function saveSettings(values) {config=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});if(typeof refreshLotharAuth==='function')refreshLotharAuth();}
 async function demo() {
   data=await api('/api/demo');sample=true;currentMap='';taskConfigs=[];configMap='';$('mode').textContent='샘플 모드';$('map-title').textContent='샘플 작업장';
   loaded('샘플 데이터입니다. 실제 작업장 정보는 서버 주소를 저장하고 연결하면 표시됩니다.');
 }
 $('server-form').addEventListener('submit',e=>{e.preventDefault();run(async()=>{await saveSettings({host:$('host').value.trim()});await connect();});});
 $('alignment-form').addEventListener('submit',e=>{e.preventDefault();run(async()=>{const values={};for(const k of ['resolution','originX','originY','rotation'])values[k]=Number($(k).value);await saveSettings(values);renderBackground();fit();status('배경 지도 배치를 저장했습니다.');});});
+$('open-background-settings').onclick=()=>$('background-settings-dialog').showModal();
+$('close-background-settings').onclick=()=>$('background-settings-dialog').close();
 $('map-select').addEventListener('change',()=>run(loadMap));
 $('refresh').onclick=()=>run(sample?(config.host?connect:demo):loadMap);
 $('demo').onclick=()=>run(demo);
@@ -307,12 +310,14 @@ function resetTask() {
   nextTaskSlot='pick';
   taskFinished=false;taskBlocked=false;
   $('task-pick').value='';$('task-drop').value='';$('task-id').value=newTaskId();
+  if(typeof resetTargetSearch==='function')resetTargetSearch();
   $('task-result').textContent='';$('task-result').className='';
   updateTaskControls();
 }
 function clearTaskSlot(slot) {
   if(busy||taskSending||taskFinished||taskBlocked)return;
   $(`task-${slot}`).value='';nextTaskSlot=slot;
+  if(typeof resetTargetSearch==='function')resetTargetSearch(slot);
   $('task-result').textContent='';$('task-result').className='';
   updateTaskControls();
 }
@@ -338,7 +343,7 @@ function closeTaskPanel() {
 function updateTaskControls() {
   const pick=$('task-pick').value,drop=$('task-drop').value;
   const invalidPair=blockedTargetPair(pick,drop),ambiguous=[pick,drop].some(n=>targetKind(n)==='ambiguous');
-  $('send-task').disabled=busy||taskSending||sample||taskFinished||taskBlocked||!pick||!drop||pick===drop||invalidPair||ambiguous||!$('task-config').value;
+  $('send-task').disabled=busy||taskSending||sample||taskFinished||taskBlocked||!pick||!drop||pick===drop||invalidPair||ambiguous||!$('task-config').value||(typeof targetSearchPending==='function'&&targetSearchPending());
   $('send-task').textContent=taskSending?'전송 중…':taskFinished?'전송 완료':'보내기';
   $('reset-task').disabled=busy||taskSending;
   $('close-task').disabled=taskSending;
@@ -353,6 +358,7 @@ function updateTaskControls() {
     const point=points.find(p=>p.dataCode===code),names=point?stationNames(point):[];
     shape.classList.toggle('task-pick',names.includes(pick));shape.classList.toggle('task-drop',names.includes(drop));
   }
+  if(typeof syncTargetSearches==='function')syncTargetSearches();
 }
 function populateWorkbenches() {
   const stations=points.filter(p=>p.dataType===40);
@@ -423,7 +429,11 @@ function toggleSettings(open,restoreFocus=true) {
     $('task-panel').hidden=true;
     $('settings-panel').scrollTop=0;
     $('close-settings').focus();
-  } else if(restoreFocus) $('open-settings').focus();
+    if(typeof refreshLotharAuth==='function')refreshLotharAuth();
+  } else {
+    if(typeof clearLotharPassword==='function')clearLotharPassword();
+    if(restoreFocus)$('open-settings').focus();
+  }
 }
 $('open-settings').onclick=()=>toggleSettings($('settings-panel').hidden);
 $('close-settings').onclick=()=>toggleSettings(false);
@@ -449,6 +459,7 @@ $('task-form').addEventListener('submit',async e=>{
     $('task-result').className='error';status(error.submitted===false?'작업 전송이 차단되었습니다. 사유를 확인하세요.':'작업 전송 결과를 확인하세요.',true);
   } finally {
     taskSending=false;document.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);updateTaskControls();if(typeof updateStockMenu==='function')updateStockMenu();
+    if(taskFinished) {closeTaskPanel();if(typeof pollTaskOverview==='function')pollTaskOverview();}
   }
 });
 async function initializeWorkspace() {

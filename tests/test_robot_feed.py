@@ -64,6 +64,28 @@ class RobotFeedTests(unittest.TestCase):
         self.assertEqual(feed.snapshot['receivedAt'],stamp)
         self.assertIn('offline',feed.snapshot['error'])
 
+    def test_session_token_is_used_for_websocket_and_reconnects_after_change(self):
+        feed, rpc = self.feed()
+        token = ['first-token']
+        feed.token_provider = lambda cfg: token[0]
+        first, second = Mock(), Mock()
+        payload = json.dumps([{'id':'R1','mapId':'5','x':1,'y':2,'theta':90}])
+        first.recv.return_value = second.recv.return_value = payload
+        ticks = 0
+        def tick(_seconds):
+            nonlocal ticks
+            ticks += 1
+            if ticks == 1:
+                token[0] = 'second-token'
+            else:
+                feed.last_client = -1000
+        with patch('robot_feed.websocket.create_connection', side_effect=[first, second]) as connect, patch('robot_feed.time.sleep', side_effect=tick):
+            feed._run()
+        self.assertEqual(connect.call_count, 2)
+        self.assertEqual(connect.call_args_list[0].kwargs['header'], ['Authorization: Bearer first-token'])
+        self.assertEqual(connect.call_args_list[1].kwargs['header'], ['Authorization: Bearer second-token'])
+        first.close.assert_called()
+
 
 if __name__=='__main__':
     unittest.main()

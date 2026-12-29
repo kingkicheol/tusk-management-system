@@ -31,8 +31,9 @@ def normalize_robots(message):
 
 
 class RobotFeed:
-    def __init__(self, settings, rpc):
+    def __init__(self, settings, rpc, token_provider=None):
         self.settings, self.rpc = settings, rpc
+        self.token_provider = token_provider
         self.lock = threading.Lock()
         self.thread = None
         self.last_client = 0
@@ -56,7 +57,7 @@ class RobotFeed:
             return dict(self.snapshot)
 
     def _run(self):
-        sock, socket_key = None, None
+        sock, socket_key, socket_token = None, None, None
         next_ws, delay = 0, 1
         try:
             while True:
@@ -78,13 +79,19 @@ class RobotFeed:
                     sock, socket_key, next_ws = None, key, 0
                 started = time.monotonic()
                 try:
+                    import os
+                    token = self.token_provider(cfg) if self.token_provider else os.environ.get('LOTHAR_API_TOKEN', '')
+                    if token != socket_token:
+                        if sock:
+                            sock.close()
+                        sock, socket_key, next_ws = None, key, 0
+                        socket_token = token
                     if not sock and started >= next_ws:
                         try:
                             host = f"[{cfg['host']}]" if ':' in cfg['host'] else cfg['host']
                             headers = []
-                            import os
-                            if os.environ.get('LOTHAR_API_TOKEN'):
-                                headers = ['Authorization: Bearer '+os.environ['LOTHAR_API_TOKEN']]
+                            if token:
+                                headers = ['Authorization: Bearer '+token]
                             sock = websocket.create_connection(f"ws://{host}:{cfg['port']}/push/robot/info", timeout=3, header=headers)
                         except Exception:
                             next_ws = time.monotonic() + 30

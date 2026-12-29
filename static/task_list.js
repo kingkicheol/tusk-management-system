@@ -1,20 +1,22 @@
 let taskListPage=1,taskListMore=false,taskListBusy=false,taskListRequest=0,taskListScope='',taskListLoaded=false;
 let taskListCancelId=null,taskListCancelButtons=[];
+let taskListEditButtons=[];
 function updateTaskListControls() {
   const busy=taskListBusy||taskListCancelId!==null;
   $('task-list-previous').disabled=busy||taskListPage<=1;
   $('task-list-next').disabled=busy||!taskListMore;
   $('refresh-task-list').disabled=busy;
   for(const {button,task} of taskListCancelButtons)button.disabled=busy||sample||task.canCancel!==true;
+  for(const {button,task} of taskListEditButtons)button.disabled=busy||sample||task.canEdit!==true;
   $('task-list-page').textContent=`${taskListPage} 페이지`;
 }
 function renderTaskList(tasks) {
-  const root=$('task-list-content');root.replaceChildren();taskListCancelButtons=[];
+  const root=$('task-list-content');root.replaceChildren();taskListCancelButtons=[];taskListEditButtons=[];
   if(!tasks.length) {taskOverviewText('p','task-list-empty','태스크가 없습니다.',root);return;}
   const table=document.createElement('table');root.append(table);
   const head=document.createElement('thead');table.append(head);
   const headings=document.createElement('tr');head.append(headings);
-  for(const text of ['상태','Pick → Drop','설정','로봇','등록','시작','완료',''])taskOverviewText('th','',text,headings);
+  for(const text of ['상태','Pick → Drop','설정','로봇','픽업','등록','시작','완료',''])taskOverviewText('th','',text,headings);
   const body=document.createElement('tbody');table.append(body);
   for(const task of tasks) {
     const row=document.createElement('tr');body.append(row);
@@ -27,12 +29,15 @@ function renderTaskList(tasks) {
       const pad=n=>String(n).padStart(2,'0');
       return `${date.getFullYear()}.${pad(date.getMonth()+1)}.${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
     };
-    for(const text of [`${task.pick||'—'} → ${task.drop||'—'}`,task.config||'—',task.robotId||'—',time(task.createTime),time(task.startTime),time(task.endTime)])taskOverviewText('td','',text,row);
+    for(const text of [`${task.pick||'—'} → ${task.drop||'—'}`,task.config||'—',task.robotId||'—',task.pickupLabel||'—',time(task.createTime),time(task.startTime),time(task.endTime)])taskOverviewText('td','',text,row);
     const actions=document.createElement('td');row.append(actions);
     const button=taskOverviewText('button','task-list-cancel','취소',actions);button.type='button';
     button.title=sample?'샘플에서는 취소할 수 없습니다.':task.cancelReason||'태스크 취소';
     button.disabled=sample||task.canCancel!==true;
     button.onclick=()=>cancelListedTask(task);taskListCancelButtons.push({button,task});
+    const edit=taskOverviewText('button','task-list-edit','수정',actions);edit.type='button';
+    edit.disabled=sample||task.canEdit!==true;edit.title=edit.disabled?'진행 중·대기 중인 태스크만 수정할 수 있습니다.':'목적지·우선순위 수정';
+    edit.onclick=()=>openTaskEdit(task);taskListEditButtons.push({button:edit,task});
   }
 }
 async function loadTaskList() {
@@ -47,7 +52,7 @@ async function loadTaskList() {
     } else packet=await api(`/api/task-list?page=${page}`);
     if(request!==taskListRequest||scope!==activeTaskOverviewScope()||!$('task-list-dialog').open)return;
     if(!Array.isArray(packet.tasks))throw Error('태스크 목록 응답이 올바르지 않습니다.');
-    renderTaskList(packet.tasks);taskListMore=packet.hasMore===true;taskListLoaded=true;message.textContent=sample?'샘플 목록':packet.warning||'';
+    renderTaskList(packet.tasks);taskListMore=packet.hasMore===true;taskListLoaded=true;message.textContent=sample?'샘플 목록':'';
     $('task-list-content').classList.remove('task-list-stale');
   } catch(error) {
     if(request!==taskListRequest||scope!==activeTaskOverviewScope()||!$('task-list-dialog').open)return;
@@ -55,6 +60,7 @@ async function loadTaskList() {
     $('task-list-content').classList.add('task-list-stale');
     for(const {button} of taskListCancelButtons)button.disabled=true;
     for(const entry of taskListCancelButtons)entry.task.canCancel=false;
+    for(const entry of taskListEditButtons)entry.task.canEdit=false;
     if(!taskListLoaded){$('task-list-content').replaceChildren();taskListMore=false;}
   } finally {if(request===taskListRequest){taskListBusy=false;updateTaskListControls();}}
 }
@@ -78,7 +84,7 @@ async function cancelListedTask(task) {
   }
 }
 function resetTaskListPage() {
-  taskListPage=1;taskListMore=false;taskListLoaded=false;taskListCancelButtons=[];$('task-list-content').replaceChildren();
+  taskListPage=1;taskListMore=false;taskListLoaded=false;taskListCancelButtons=[];taskListEditButtons=[];$('task-list-content').replaceChildren();
 }
 function resetTaskList() {
   if(taskListScope===activeTaskOverviewScope())return;

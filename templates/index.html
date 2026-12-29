@@ -10,19 +10,34 @@
     <label>서버 IP / 호스트<input id="host" placeholder="예: 192.168.1.100" autocomplete="off"></label>
     <button class="primary" type="submit">설정 저장 · 연결</button>
   </form>
+  <section class="lothar-auth-card" aria-labelledby="lothar-auth-heading">
+    <div class="lothar-auth-heading"><h2 id="lothar-auth-heading">Lothar 로그인</h2><span id="lothar-auth-state">미로그인</span></div>
+    <p id="lothar-auth-user" hidden></p>
+    <form id="lothar-login-form" autocomplete="off">
+      <label>ID<input id="lothar-username" type="text" autocomplete="off" maxlength="128" required></label>
+      <label>비밀번호<input id="lothar-password" type="password" autocomplete="new-password" maxlength="4096" required></label>
+      <button id="lothar-login" class="primary" type="submit">로그인</button>
+    </form>
+    <button id="lothar-logout" type="button" hidden>로그아웃</button>
+    <p id="lothar-auth-message" role="status" aria-live="polite"></p>
+    <p class="lothar-auth-note">이 TMS 서버에서 공유하는 로그인입니다.<br>비밀번호 저장 안 함 · 서버 재시작 시 다시 로그인</p>
+  </section>
   <label class="map-label">지도<select id="map-select"><option value="">서버 연결 후 선택</option></select></label>
   <div class="row"><button id="refresh">새로고침</button><button id="demo">샘플 보기</button></div>
-  <div class="section-title">BACKGROUND MAP</div>
+  <div class="section-title background-heading">BACKGROUND MAP<button id="open-background-settings" type="button" aria-label="배경 지도 설정 열기" title="배경 지도 설정" aria-haspopup="dialog">⚙</button></div>
   <label class="upload">＋ 지도 파일 넣기<input id="upload" type="file" accept=".zip,.png,.jpg,.jpeg,.webp,.bmp,.pgm,.ppm"></label>
-  <p class="hint">SLAM ZIP · PNG · JPG · PGM / 최대 20MB<br>배경 지도와 배치 설정은 이 PC에 저장됩니다.</p>
+  <p class="hint">SLAM ZIP · PNG · JPG · PGM / 최대 20MB</p>
+  <div class="aside-footer">LOTHAR V5.8 API · 지도 / 작업 전송</div>
+</aside>
+<dialog id="background-settings-dialog" aria-labelledby="background-settings-heading">
+  <div class="background-settings-heading"><h2 id="background-settings-heading">배경 지도 설정</h2><button id="close-background-settings" type="button" aria-label="배경 지도 설정 닫기">×</button></div>
   <form id="alignment-form">
     <label>해상도 (좌표 단위 / pixel)<input id="resolution" type="number" step="any" min="0.000001" value="0.05" required></label>
     <div class="row"><label>추가 보정 X (m)<input id="originX" type="number" step="any" value="0" required></label><label>추가 보정 Y (m)<input id="originY" type="number" step="any" value="0" required></label></div>
     <label>회전 (도, 반시계 방향)<input id="rotation" type="number" step="any" value="0" required></label>
     <div class="row"><button type="submit">배경 배치 저장</button><button id="remove-bg" type="button">배경 삭제</button></div>
   </form>
-  <div class="aside-footer">LOTHAR V5.8 API · 지도 / 작업 전송</div>
-</aside>
+</dialog>
 <main>
   <header><div><div class="eyebrow">TMS · TUSK MANAGEMENT SYSTEM</div><h1 id="map-title">샘플 작업장</h1></div><div class="header-actions"><button id="fit">전체 보기 ↗</button><button id="open-settings" type="button" aria-label="설정 열기" aria-controls="settings-panel" aria-expanded="false" title="설정">⚙</button></div></header>
   <div id="status" role="status" aria-live="polite" hidden></div>
@@ -75,9 +90,30 @@
   <div id="task-list-content"></div>
   <div class="task-list-pages"><button id="task-list-previous" type="button">이전</button><span id="task-list-page"></span><button id="task-list-next" type="button">다음</button></div>
 </dialog>
+<dialog id="task-edit-dialog" aria-labelledby="task-edit-heading">
+  <div class="task-list-heading"><h2 id="task-edit-heading">태스크 수정</h2><button id="close-task-edit" type="button" aria-label="태스크 수정 창 닫기">×</button></div>
+  <p id="task-edit-route"></p>
+  <form id="task-edit-form">
+    <label>변경 항목<select id="task-edit-kind"><option value="target">단계 목적지</option><option value="priority">우선순위</option></select></label>
+    <div id="task-edit-target-fields"><label>변경할 단계<select id="task-edit-step"></select></label><label>새 목적지<input id="task-edit-target" type="text" maxlength="200" autocomplete="off"></label></div>
+    <label id="task-edit-priority-field" hidden>우선순위<input id="task-edit-priority" type="number" min="0" max="100" step="1"></label>
+    <p id="task-edit-result" role="status" aria-live="polite"></p>
+    <div class="task-edit-actions"><button id="cancel-task-edit" type="button">닫기</button><button id="save-task-edit" class="primary" type="submit">저장</button></div>
+  </form>
+</dialog>
+<dialog id="robot-move-dialog" aria-labelledby="robot-move-heading">
+  <div class="task-list-heading"><h2 id="robot-move-heading">로봇 이동</h2><button id="close-robot-move" type="button" aria-label="이동 창 닫기">×</button></div>
+  <dl class="robot-move-summary"><dt>로봇</dt><dd id="move-robot-name"></dd><dt>목적지</dt><dd id="move-point-name"></dd><dt>지도</dt><dd id="move-map-name"></dd></dl>
+  <p id="robot-move-result" role="status" aria-live="polite"></p>
+  <div class="robot-move-actions"><button id="cancel-robot-move" type="button">취소</button><button id="send-robot-move" class="primary" type="button">이동</button></div>
+</dialog>
 <script src="/static/app.js"></script>
 <script src="/static/robots.js"></script>
 <script src="/static/storage.js"></script>
 <script src="/static/tasks.js"></script>
 <script src="/static/task_list.js"></script>
+<script src="/static/task_edit.js"></script>
+<script src="/static/target_search.js"></script>
+<script src="/static/robot_move.js"></script>
+<script src="/static/lothar_auth.js"></script>
 </body></html>

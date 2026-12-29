@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from task_control import TaskControl, CancelError, task_indicator, running_cancel_reason
+from task_control import TaskControl, CancelError, task_indicator, running_cancel_reason, pickup_phase
 from app import create_app
 from unittest.mock import patch
 
@@ -51,6 +51,31 @@ class TaskControlTests(unittest.TestCase):
         self.row['status'] = 'EXECUTING'
         self.control.cancel('T1')
         self.assertEqual(len(self.sends()), 1)
+
+    def test_real_lowercase_action_list_and_pickup_history_remain_blocked_after_drop(self):
+        self.row['status'] = 'EXECUTING'
+        self.details = [dict(taskId='T1', actionList=['move', 'pick'], status='CREATED')]
+        packet = self.control.decorate(dict(tasks=[dict(taskId='T1', robotId='R1', status='EXECUTING')], page=1))
+        self.assertEqual(packet['tasks'][0]['pickupLabel'], '픽업 전')
+        self.assertTrue(packet['tasks'][0]['canCancel'])
+        for state, phase in [('EXECUTING', 'picking'), ('COMPLETED', 'picked')]:
+            self.details[0]['status'] = state
+            self.assertEqual(pickup_phase(self.details, 'T1'), phase)
+            with self.assertRaises(CancelError):
+                self.control.cancel('T1')
+        self.assertEqual(self.sends(), [])
+        self.assertEqual(pickup_phase([dict(taskId='OTHER', actionList=['pick'], status='CREATED')], 'T1'), 'unknown')
+
+    def test_loaded_and_unknown_pickup_status_are_visible_and_not_cancellable(self):
+        task = dict(taskId='T1', robotId='R1', status='EXECUTING')
+        self.details = [dict(actionList=['CUSTOM'], status='CREATED')]
+        row = self.control.decorate(dict(tasks=[task], page=1))['tasks'][0]
+        self.assertEqual(row['pickupLabel'], '확인 불가')
+        self.assertFalse(row['canCancel'])
+        self.robot['load'] = True
+        row = self.control.decorate(dict(tasks=[task], page=1))['tasks'][0]
+        self.assertEqual(row['pickupLabel'], '적재 중')
+        self.assertFalse(row['canCancel'])
 
     def test_loaded_pick_started_finished_unknown_and_offline_are_blocked(self):
         task = dict(taskId='T1', robotId='R1')

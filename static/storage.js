@@ -105,31 +105,45 @@ let stockContext=null,stockSending=false;
 const stockMenu=document.createElement('section');
 stockMenu.id='stock-menu';stockMenu.hidden=true;
 stockMenu.setAttribute('role','dialog');stockMenu.setAttribute('aria-label','워크벤치 상태 관리');
-stockMenu.innerHTML='<div class="stock-heading"><strong id="stock-heading"></strong><button type="button" id="stock-close" aria-label="화물 메뉴 닫기">×</button></div><select id="stock-name" aria-label="화물 변경 대상"></select><p id="stock-scope"></p><button type="button" id="stock-in">＋ Stock In · 화물 등록</button><button type="button" id="stock-out">− Stock Out · 화물 제거</button><p id="stock-result" role="status" aria-live="polite"></p>';
+stockMenu.innerHTML='<div class="stock-heading"><strong id="stock-heading"></strong><button type="button" id="stock-close" aria-label="화물 메뉴 닫기">×</button></div><select id="stock-name" aria-label="화물 변경 대상"></select><p id="stock-scope"></p><button type="button" id="stock-in">＋ Stock In · 화물 등록</button><button type="button" id="stock-out">− Stock Out · 화물 제거</button><button type="button" id="stock-lock">Lock · 잠금</button><button type="button" id="stock-unlock">Unlock · 잠금 해제</button><p id="stock-result" role="status" aria-live="polite"></p>';
 document.body.append(stockMenu);
+const moveMenuButton=document.createElement('button');moveMenuButton.type='button';moveMenuButton.id='point-move';moveMenuButton.textContent='＋ 이동';moveMenuButton.hidden=true;
+stockMenu.insertBefore(moveMenuButton,$('stock-name'));
+const moveMenuHint=document.createElement('p');moveMenuHint.id='point-move-hint';moveMenuHint.hidden=true;stockMenu.insertBefore(moveMenuHint,$('stock-name'));
 function closeStockMenu() {if(!stockSending){stockContext=null;stockMenu.hidden=true;}}
 function updateStockMenu() {
   if(!stockContext)return;
+  const isPoint=stockContext.kind==='point';
+  for(const id of ['stock-name','stock-scope','stock-in','stock-out'])$(id).hidden=isPoint;
   const name=$('stock-name').value,known=!storageError&&Date.now()-storageStamp<=12000;
   const state=known?cargoState(storageStates.get(name)):'unknown';
   const locked=busy||taskSending||stockSending||sample||!name||stockContext.incomplete||stockContext.scope!==activeStorageScope();
+  const auth=typeof lotharAuthPacket!=='undefined'&&lotharAuthPacket?.loggedIn===true;
+  const lock=known?lockState(storageStates.get(name)):'unknown';
+  for(const action of ['lock','unlock']) {
+    const button=$(`stock-${action}`);button.hidden=stockContext.kind!=='workbench';
+    button.disabled=locked||!known||!auth||lock==='unknown'||lock===(action==='lock'?'locked':'unlocked');
+    button.title=!auth?'Lothar 로그인이 필요합니다.':'';
+  }
   $('stock-in').disabled=locked||(stockContext.kind==='workbench'&&state!=='empty')||(stockContext.kind==='area'&&!known);
   $('stock-out').disabled=locked||(stockContext.kind==='workbench'&&state!=='full')||(stockContext.kind==='area'&&!known);
   $('stock-name').disabled=stockSending;$('stock-close').disabled=stockSending;
-  $('stock-heading').textContent=stockContext.kind==='area'?'Area · 전체 화물 변경':'Workbench · 화물 변경';
+  $('stock-heading').textContent=isPoint?'포인트 · '+stockContext.point.dataCode:stockContext.kind==='area'?'Area · 전체 화물 변경':'Workbench · 상태 관리';
   $('stock-scope').textContent=sample?'샘플 모드 · 실제 변경 비활성':stockContext.incomplete?'일부 처리 결과를 확인하세요. 자동 재전송하지 않습니다.':!known?'상태 수신 대기 · 변경 비활성':stockContext.kind==='area'?'영역 안 워크벤치마다 한 번씩 순서대로 변경합니다.':state==='full'?'현재 화물 있음':state==='empty'?'현재 비어 있음':'상태 미확인 · 변경 비활성';
+  if(typeof updateMoveMenu==='function')updateMoveMenu();
 }
-function openStockMenu(event,kind,names) {
+function openStockMenu(event,kind,names,point=null) {
   event.preventDefault();event.stopPropagation();
-  if(stockSending||busy||taskSending)return;
-  stockContext={kind,scope:activeStorageScope(),mapName:currentMap};
+  if(stockSending||busy||taskSending||(typeof moveSending!=='undefined'&&moveSending))return;
+  stockContext={kind,point,scope:activeStorageScope(),mapName:currentMap};
   $('stock-name').replaceChildren();
   for(const name of names){const option=document.createElement('option');option.value=name;option.textContent=name;$('stock-name').append(option);}
   $('stock-result').textContent='';stockMenu.hidden=false;updateStockMenu();
+  if(kind==='workbench'&&typeof refreshLotharAuth==='function')refreshLotharAuth();
   const bounds=stockMenu.getBoundingClientRect();
   stockMenu.style.left=`${Math.max(10,Math.min(event.clientX,window.innerWidth-bounds.width-10))}px`;
   stockMenu.style.top=`${Math.max(10,Math.min(event.clientY,window.innerHeight-bounds.height-10))}px`;
-  $('stock-name').focus();
+  if(kind==='point')$('stock-close').focus({preventScroll:true});else $('stock-name').focus({preventScroll:true});
 }
 async function sendStock(action) {
   updateStockMenu();
@@ -162,3 +176,27 @@ $('stock-close').onclick=closeStockMenu;
 document.addEventListener('pointerdown',e=>{if(!stockMenu.contains(e.target))closeStockMenu();});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeStockMenu();});
 window.addEventListener('resize',closeStockMenu);window.addEventListener('scroll',closeStockMenu);
+
+async function sendStorageLock(action) {
+  updateStockMenu();
+  if(!stockContext||!['lock','unlock'].includes(action)||$(`stock-${action}`).disabled)return;
+  const context={...stockContext},name=$('stock-name').value;
+  if(!confirm(`${name} 워크벤치를 ${action==='lock'?'잠금':'잠금 해제'}할까요?`))return;
+  await run(async()=>{
+    stockSending=true;updateStockMenu();$('stock-result').textContent='최신 상태를 확인하고 변경하는 중…';
+    try {
+      const result=await api('/api/storage/lock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sample:false,mapName:context.mapName,name,kind:'workbench',action})});
+      status(result.message);
+      stockSending=false;closeStockMenu();
+    } catch(error) {
+      if(stockContext)stockContext.incomplete=true;
+      $('stock-result').textContent=error.message;status(error.message,true);
+    } finally {
+      stockSending=false;
+      if(context.scope===activeStorageScope())await pollStorage();
+    }
+  });
+  updateStockMenu();
+}
+$('stock-lock').onclick=()=>sendStorageLock('lock');
+$('stock-unlock').onclick=()=>sendStorageLock('unlock');

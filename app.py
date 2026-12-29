@@ -16,6 +16,7 @@ from flask import Flask, jsonify, render_template, request, send_file
 from PIL import Image, UnidentifiedImageError
 from robot_feed import RobotFeed
 from storage_feed import StorageFeed
+from storage_control import StorageControl
 from task_targets import TaskTargets
 from area_stock import area_workbenches
 from slam_import import decode_slam_zip
@@ -23,6 +24,9 @@ from map_image import transparent_slam
 from delivery_validation import validate_delivery
 from task_overview import TaskOverview
 from task_control import TaskControl, CancelError
+from task_edit import TaskEdit, EditError
+from robot_move import RobotMove, MoveError
+from lothar_auth import LotharAuth, AuthError, lothar_web_url
 
 ROOT = Path(__file__).resolve().parent
 API_SCHEME = "http"
@@ -70,6 +74,8 @@ def create_app(data_dir=None):
         temp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(config_file)
 
+    lothar_auth = LotharAuth(settings)
+
     def rpc(path, payload=None, cfg=None):
         cfg = cfg or settings()
         if not cfg["host"]:
@@ -78,8 +84,12 @@ def create_app(data_dir=None):
         if ":" in host:
             host = f"[{host}]"
         url = f'{cfg["scheme"]}://{host}:{cfg["port"]}{path}'
+        private_api = path.startswith(('/task/taskLothar/', '/tkmap/mapStorage/')) or path == '/monitor/client/move'
+        if private_api:
+            url = lothar_web_url(cfg, path)
         headers = {"Accept": "application/json"}
-        token = os.environ.get("LOTHAR_API_TOKEN")
+        token = lothar_auth.token(cfg)
+        cookies = lothar_auth.cookies(cfg) if private_api else None
         if token:
             headers["Authorization"] = f"Bearer {token}"
         body = None if payload is None else json.dumps(payload).encode()
@@ -90,12 +100,24 @@ def create_app(data_dir=None):
         class NoRedirect(HTTPRedirectHandler):
             def redirect_request(self, *args, **kwargs):
                 return None
-        with build_opener(NoRedirect).open(Request(url, data=body, headers=headers), timeout=cfg["timeout"]) as response:
-            raw = response.read(16 * 1024 * 1024 + 1)
+        upstream = Request(url, data=body, headers=headers)
+        if cookies is not None:
+            cookies.add_cookie_header(upstream)
+        try:
+            with build_opener(NoRedirect).open(upstream, timeout=cfg["timeout"]) as response:
+                if cookies is not None:
+                    cookies.extract_cookies(response, upstream)
+                raw = response.read(16 * 1024 * 1024 + 1)
+        except HTTPError as exc:
+            if exc.code == 401:
+                lothar_auth.invalidate(cfg, token, cookies)
+            raise
         if len(raw) > 16 * 1024 * 1024:
             raise ValueError("API 응답이 16MB를 초과했습니다.")
         result = json.loads(raw)
-        if path == '/task/taskLothar/data' and isinstance(result, dict) and 'code' not in result and isinstance(result.get('content'), list):
+        if isinstance(result, dict) and result.get('code') == 401:
+            lothar_auth.invalidate(cfg, token, cookies)
+        if path in ('/task/taskLothar/data', '/tkmap/mapStorage/data') and isinstance(result, dict) and 'code' not in result and isinstance(result.get('content'), list):
             return result['content']
         if not isinstance(result, dict) or result.get("code") != 200:
             error = f'Lothar 응답 오류: {result.get("msg", "code가 200이 아닙니다") if isinstance(result, dict) else "잘못된 형식"}'
@@ -122,11 +144,64 @@ def create_app(data_dir=None):
     def index():
         return render_template("index.html")
 
-    robot_feed = RobotFeed(settings, rpc)
+    robot_feed = RobotFeed(settings, rpc, token_provider=lothar_auth.token)
     storage_feed = StorageFeed(settings, rpc)
+    storage_control = StorageControl(settings, rpc)
     task_targets = TaskTargets(settings, rpc)
     task_overview = TaskOverview(settings, rpc)
     task_control = TaskControl(settings, rpc, task_db, LotharRejected)
+    task_edit = TaskEdit(settings, rpc, task_db, LotharRejected)
+    robot_move = RobotMove(settings, rpc, task_db, LotharRejected)
+
+    def clear_auth_caches():
+        with task_overview.lock:
+            task_overview.reset()
+        with task_targets.lock:
+            task_targets.next_read = 0
+        with storage_feed.lock:
+            storage_feed.cache.clear()
+
+    @app.after_request
+    def auth_no_cache(response):
+        if request.path.startswith('/api/lothar-auth') or request.path == '/api/task-edit':
+            response.headers['Cache-Control'] = 'no-store'
+            response.headers['Pragma'] = 'no-cache'
+        return response
+
+    @app.get('/api/lothar-auth')
+    def lothar_auth_status():
+        return jsonify(lothar_auth.status(verify=True))
+
+    @app.post('/api/lothar-auth/login')
+    @app.post('/api/lothar-auth/logout')
+    def lothar_login():
+        origin = request.headers.get('Origin')
+        if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+            return jsonify(error='다른 사이트에서 보낸 로그인 요청은 허용하지 않습니다.'), 403
+        if not request.is_json:
+            return jsonify(error='JSON 로그인 요청이 필요합니다.'), 400
+        if request.path.endswith('/logout'):
+            result = lothar_auth.logout()
+        else:
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict):
+                return jsonify(error='ID와 비밀번호를 입력하세요.'), 400
+            try:
+                result = lothar_auth.login(body.get('username'), body.pop('password', None))
+            except AuthError as exc:
+                return jsonify(error=str(exc)), 400
+        clear_auth_caches()
+        return jsonify(result)
+
+    @app.post('/api/robot-move')
+    def move_robot():
+        origin = request.headers.get('Origin')
+        if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+            return jsonify(error='다른 사이트에서 보낸 이동 요청은 허용하지 않습니다.', submitted=False, retryable=False), 403
+        try:
+            return jsonify(robot_move.send(request.get_json(silent=True)))
+        except MoveError as exc:
+            return jsonify(error=str(exc), submitted=exc.submitted, retryable=exc.retryable), 409 if not exc.retryable else 400
 
     @app.get('/api/task-overview')
     def task_status_overview():
@@ -153,6 +228,33 @@ def create_app(data_dir=None):
         with task_overview.lock:
             task_overview.list_cache.clear()
             task_overview.next_read = 0
+        return jsonify(result)
+
+    @app.route('/api/task-edit', methods=['GET', 'POST'])
+    def edit_task():
+        if request.method == 'POST':
+            origin = request.headers.get('Origin')
+            if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+                return jsonify(error='다른 사이트에서 보낸 수정 요청은 허용하지 않습니다.', submitted=False, retryable=False), 403
+        if not lothar_auth.status(verify=True)['loggedIn']:
+            return jsonify(error='Lothar에 로그인한 뒤 다시 시도하세요.', submitted=False, retryable=True), 401
+        body = request.get_json(silent=True) if request.method == 'POST' else None
+        ident = body.get('taskId') if isinstance(body, dict) else request.args.get('taskId')
+        if isinstance(ident, str) and task_control.state(settings(), ident) in ('pending', 'uncertain', 'accepted'):
+            return jsonify(error='취소 요청한 태스크는 수정할 수 없습니다. Lothar에서 상태를 확인하세요.', submitted=False, retryable=False), 409
+        try:
+            if request.method == 'GET':
+                return jsonify(task_edit.editor(ident))
+            result = task_edit.send(body)
+        except EditError as exc:
+            return jsonify(error=str(exc), submitted=exc.submitted, retryable=exc.retryable), 409
+        except (URLError, TimeoutError, OSError, ValueError):
+            return jsonify(error='최신 태스크 상세 정보를 조회하지 못해 수정 요청을 보내지 않았습니다.', submitted=False, retryable=True), 502
+        with task_overview.lock:
+            task_overview.list_cache.clear()
+            task_overview.next_read = 0
+        with task_targets.lock:
+            task_targets.next_read = 0
         return jsonify(result)
 
     @app.get("/api/robots")
@@ -227,6 +329,23 @@ def create_app(data_dir=None):
             return jsonify(result), 207 if succeeded else 502 if uncertain else 400
         return jsonify(result)
 
+    @app.post('/api/storage/lock')
+    def lock_storage():
+        origin = request.headers.get('Origin')
+        if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+            return jsonify(error='다른 사이트에서 보낸 변경 요청은 허용하지 않습니다.'), 403
+        if not lothar_auth.status(verify=True)['loggedIn']:
+            return jsonify(error='Lothar에 로그인한 뒤 다시 시도하세요.'), 401
+        body = request.get_json(silent=True)
+        try:
+            result = storage_control.change(body)
+        except LotharRejected as exc:
+            return jsonify(error='Lothar가 잠금 변경을 거부했습니다. 권한과 최신 상태를 확인하세요.', submitted=False), 400
+        except (URLError, TimeoutError, OSError):
+            return jsonify(error='잠금 변경 결과를 확인하지 못했습니다. 실제 상태를 확인하세요. 자동 재전송하지 않았습니다.', submitted=True), 502
+        storage_feed.invalidate(body['mapName'])
+        return jsonify(result)
+
     @app.route("/api/settings", methods=["GET", "POST"])
     def configuration():
         cfg = settings()
@@ -254,6 +373,7 @@ def create_app(data_dir=None):
             except (TypeError, ValueError, OverflowError):
                 raise ValueError("시간 제한(0~60초), 양수 해상도와 유효한 좌표를 입력하세요.")
             save(cfg)
+            lothar_auth.token(cfg)
         return jsonify(cfg | {"hasBackground": background.exists()})
 
     @app.get("/api/maps")

@@ -8,6 +8,7 @@ services:
       - "${TMS_BIND_IP:-0.0.0.0}:${TMS_PORT:-8080}:8000"
     environment:
       LOTHAR_API_TOKEN: "${LOTHAR_API_TOKEN:-}"
+      LOTHAR_WEB_PORT: "${LOTHAR_WEB_PORT:-5555}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

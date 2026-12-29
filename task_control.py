@@ -24,6 +24,29 @@ def task_indicator(task):
             'COMPLETED': ('green', '완료')}.get(task.get('status'), ('gray', '상태 미확인'))
 
 
+def pickup_phase(details, task_id=None):
+    """Use explicit Lothar pick actions; unknown custom actions stay unknown."""
+    if not isinstance(details, list) or not details or any(not isinstance(d, dict) for d in details):
+        return 'unknown'
+    if task_id is not None and any(d.get('taskId') is not None and str(d['taskId']) != task_id for d in details):
+        return 'unknown'
+    pickups = []
+    for detail in details:
+        actions = detail.get('actionList', [])
+        actions = actions if isinstance(actions, list) else []
+        if isinstance(detail.get('action'), str):
+            actions = actions + [detail['action']]
+        if any(isinstance(a, str) and a.upper() in ('PICK', 'PICKUP', 'PICK_UP') for a in actions):
+            pickups.append(detail)
+    if not pickups or any(d.get('status') not in ('CREATED', 'EXECUTING', 'COMPLETED') for d in pickups):
+        return 'unknown'
+    if any(d['status'] == 'COMPLETED' for d in pickups):
+        return 'picked'
+    if any(d['status'] == 'EXECUTING' for d in pickups):
+        return 'picking'
+    return 'before'
+
+
 def running_cancel_reason(task, robots, details):
     matches = [r for r in robots if isinstance(r, dict) and str(r.get('id')) == task.get('robotId') and str(r.get('taskId')) == task['taskId']]
     if len(matches) != 1:
@@ -39,19 +62,10 @@ def running_cancel_reason(task, robots, details):
         return '픽업·드롭 동작 중이거나 이동 단계임을 확인할 수 없습니다.'
     if not isinstance(details, list) or not details or any(not isinstance(d, dict) for d in details):
         return '픽업 진행 이력을 확인할 수 없습니다.'
-    # Only explicit pickup actions establish that pickup has not started. Unknown
-    # custom task actions must never be interpreted as an uncompleted pickup.
-    pickups = []
-    for detail in details:
-        actions = detail.get('actionList', [])
-        actions = actions if isinstance(actions, list) else []
-        if isinstance(detail.get('action'), str):
-            actions = actions + [detail['action']]
-        if any(isinstance(a, str) and a.upper() in ('PICK', 'PICKUP', 'PICK_UP') for a in actions):
-            pickups.append(detail)
-    if not pickups:
+    phase = pickup_phase(details, task['taskId'])
+    if phase == 'unknown':
         return '픽업 전임을 확인할 수 없어 취소할 수 없습니다.'
-    if any(d.get('status') != 'CREATED' for d in pickups):
+    if phase != 'before':
         return '픽업을 시작했거나 완료한 태스크는 취소할 수 없습니다.'
     return ''
 
@@ -82,7 +96,7 @@ class TaskControl:
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute('INSERT INTO cancellations VALUES (?,?,?) ON CONFLICT(server,task_id) DO UPDATE SET state=excluded.state', (self.server(cfg), ident, state))
 
-    def reason(self, task, cfg, robots=None):
+    def reason(self, task, cfg, robots=None, details=None):
         if task_indicator(task)[0] == 'red' or task['status'] not in ('CREATED', 'EXECUTING'):
             return '완료·취소된 태스크는 취소할 수 없습니다.'
         state = self.state(cfg, task['taskId'])
@@ -99,7 +113,8 @@ class TaskControl:
             preliminary = running_cancel_reason(task, robots, [])
             if preliminary != '픽업 진행 이력을 확인할 수 없습니다.':
                 return preliminary
-            details = self.rpc('/task/taskLothar/getTaskDetail', {'taskId': task['taskId']}, cfg)
+            if details is None:
+                details = self.rpc('/task/taskLothar/getTaskDetail', {'taskId': task['taskId']}, cfg)
             return running_cancel_reason(task, robots, details)
         except Exception:
             return '픽업 진행 이력을 조회하지 못해 취소할 수 없습니다.'
@@ -132,8 +147,21 @@ class TaskControl:
             task['indicator'], task['statusLabel'] = task_indicator(task)
             if accepted and task['status'] not in ('COMPLETED', 'CANCELED', 'CANCELLED'):
                 task['statusLabel'] = '취소 요청 수락'
-            task['cancelReason'] = self.reason(task, cfg, robots)
+            details, phase = None, 'unknown'
+            if task['status'] == 'EXECUTING':
+                try:
+                    details = self.rpc('/task/taskLothar/getTaskDetail', {'taskId': task['taskId']}, cfg)
+                except Exception:
+                    details = []
+                phase = pickup_phase(details, task['taskId'])
+                matches = [r for r in (robots or []) if str(r.get('id')) == task.get('robotId') and str(r.get('taskId')) == task['taskId']]
+                if len(matches) == 1 and matches[0].get('load') is True:
+                    phase = 'loaded'
+            task['pickupPhase'] = phase
+            task['pickupLabel'] = {'before': '픽업 전', 'picking': '픽업 중', 'picked': '픽업 완료', 'loaded': '적재 중'}.get(phase, '확인 불가' if task['status'] == 'EXECUTING' else '—')
+            task['cancelReason'] = self.reason(task, cfg, robots, details)
             task['canCancel'] = not task['cancelReason']
+            task['canEdit'] = task['status'] in ('CREATED', 'EXECUTING') and task['indicator'] != 'red' and self.state(cfg, task['taskId']) not in ('pending', 'uncertain', 'accepted')
         return {**packet, 'tasks': tasks, 'warning': warning}
 
     def current(self, ident, cfg):
