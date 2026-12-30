@@ -50,4 +50,4 @@ UNIT
 systemctl daemon-reload
 systemctl enable tms-updater.service
 systemctl restart tms-updater.service
-printf 'Web updater installed. Administrator key: sudo cat /etc/tms-updater/admin.key\n'
+printf 'Web updater installed. Configure TMS_UPDATE_ADMIN_USERNAME and TMS_UPDATE_ADMIN_PASSWORD in the deployment .env for browser login.\n'

@@ -43,7 +43,7 @@ class OfflinePackageTests(unittest.TestCase):
             self.assertEqual(package.extractfile('tms-deploy/VERSION').read().decode().strip(), VERSION)
             self.assertIn('tusk-management-system:' + VERSION, package.extractfile('tms-deploy/compose.yaml').read().decode())
             self.assertNotIn(':latest', package.extractfile('tms-deploy/compose.yaml').read().decode())
-            self.assertIn('v' + VERSION, package.extractfile('tms-deploy/CHANGELOG.md').read().decode())
+            self.assertEqual(package.extractfile('tms-deploy/CHANGELOG.md').read().decode(), (ROOT/'CHANGELOG.md').read_text(encoding='utf8').replace('\r\n','\n'))
 
     @unittest.skipUnless(POWERSHELL and shutil.which('tar'), 'PowerShell and tar required')
     def test_build_failure_does_not_produce_deployment_archive(self):

@@ -9,6 +9,7 @@ function updateTaskListControls() {
   for(const {button,task} of taskListCancelButtons)button.disabled=busy||sample||task.canCancel!==true;
   for(const {button,task} of taskListEditButtons)button.disabled=busy||sample||task.canEdit!==true;
   $('task-list-page').textContent=`${taskListPage} 페이지`;
+  if(typeof updateOverviewCancelControls==='function')updateOverviewCancelControls();
 }
 function renderTaskList(tasks) {
   const root=$('task-list-content');root.replaceChildren();taskListCancelButtons=[];taskListEditButtons=[];
@@ -66,20 +67,23 @@ async function loadTaskList() {
     if(!taskListLoaded){$('task-list-content').replaceChildren();taskListMore=false;}
   } finally {if(request===taskListRequest){taskListBusy=false;updateTaskListControls();}}
 }
-async function cancelListedTask(task) {
+async function cancelListedTask(task,options={}) {
+  if(options.scope&&options.scope!==activeTaskOverviewScope())return;
   if(sample||taskListBusy||taskListCancelId!==null||task.canCancel!==true)return;
   if(!confirm(`${task.pick||'—'} → ${task.drop||'—'} 태스크를 취소할까요?`))return;
   const scope=activeTaskOverviewScope();taskListCancelId=task.taskId;updateTaskListControls();
-  const message=$('task-list-message');message.className='';message.textContent='최신 상태를 확인하고 취소 요청을 보내는 중…';
+  const message=$(options.overview?'task-overview-action':'task-list-message');message.hidden=false;message.className='';message.textContent='최신 상태를 확인하고 취소 요청을 보내는 중…';
   let outcome='',failed=false;
   try {
     const packet=await api('/api/task-cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({taskId:task.taskId})});
     outcome=packet.message||'취소 요청이 수락되었습니다.';
-  } catch(error) {outcome=error.message;failed=true;}
+    task.canCancel=false;
+  } catch(error) {outcome=error.message;failed=true;if(error.submitted!==false)task.canCancel=false;}
   finally {
     taskListCancelId=null;
-    if(scope===activeTaskOverviewScope()&&$('task-list-dialog').open) {
-      await loadTaskList();message.textContent=outcome;message.className=failed?'error':'';
+    if(scope===activeTaskOverviewScope()) {
+      if($('task-list-dialog').open)await loadTaskList();
+      message.textContent=outcome;message.className=failed?'error':'';
     }
     updateTaskListControls();
     if(typeof pollTaskOverview==='function')pollTaskOverview();

@@ -40,7 +40,13 @@ class CookieAuthTests(unittest.TestCase):
                 elif self.path == '/rpc/task/info':
                     self.respond({'code': 200, 'data': [task]})
                 elif self.path == '/rpc/map/info':
-                    self.respond({'code':200, 'data':{'id':5,'mapDataList':[{'dataType':40,'dataCode':'500403','storageList':[{'name':'a1'}]}]}})
+                    self.respond({'code':200, 'data':{'id':5,'mapDataList':[{'dataType':40,'dataCode':'500403','storageList':[{'name':'a1'}]},{'dataType':40,'dataCode':'500404','storageList':[{'name':'a2'}]}],'mapAreaList':[{'areaName':'A','allPoints':['a1']},{'areaName':'B','allPoints':['a2']}]}})
+                elif self.path == '/rpc/storage/info':
+                    self.respond({'code':200,'data':[{'name':'a1','carrierId':'BOX','lockStatus':storage['lockStatus']},{'name':'a2','carrierId':None,'lockStatus':'unlock'}]})
+                elif self.path == '/prod-api/huskar/createHuskarTask':
+                    assert body['taskMode']=='CLEAR' and body['taskType']=='SEND_TASK'
+                    assert body['taskName']=='CLEAR-1' and json.loads(body['targets'])==['A','B']
+                    self.respond({'code':200} if 'tusk.session.id=memory-session-secret' in cookie else {'code':401})
                 elif self.path == '/prod-api/tkmap/mapStorage/data':
                     self.respond({'content':[storage]} if 'tusk.session.id=memory-session-secret' in cookie else {'code':401})
                 elif self.path == '/prod-api/tkmap/mapStorage/status':
@@ -65,6 +71,10 @@ class CookieAuthTests(unittest.TestCase):
                 observed.append((self.path, cookie))
                 if self.path == '/prod-api/getInfo':
                     self.respond({'code':200,'user':{'username':'operator'}} if state['valid'] and 'tusk.session.id=memory-session-secret' in cookie else {'code':401})
+                elif self.path == '/rpc/task/config':
+                    self.respond({'code':200,'data':[{'name':'DEF'}]})
+                elif self.path == '/prod-api/huskar/lego/data':
+                    self.respond([{'name':'DEF'}] if 'tusk.session.id=memory-session-secret' in cookie else {'code':401})
                 elif self.path == '/prod-api/logout':
                     self.respond({'code':200})
                 else:
@@ -100,6 +110,11 @@ class CookieAuthTests(unittest.TestCase):
                 self.assertEqual(edited.status_code, 200, edited.json)
                 self.assertTrue(any(p == '/prod-api/task/taskLothar/modifyDetail' and 'memory-session-secret' in c for p,c in observed))
                 task['status'] = 'COMPLETED'
+                storage['lockStatus']='unlock'
+                clear=client.post('/api/tasks',json={'sample':False,'mapName':'M','pick':'A','drop':'B','taskId':'CLEAR-1','configId':'DEF','mode':'clear'})
+                self.assertEqual(clear.status_code,200,clear.json)
+                self.assertTrue(clear.json['warehouseRequest'])
+                self.assertTrue(any(p=='/prod-api/huskar/createHuskarTask' and 'memory-session-secret' in c for p,c in observed))
                 self.assertFalse(any('DO_NOT_KEEP' in c or 'password=' in c for _,c in observed))
                 self.assertFalse(client.post('/api/lothar-auth/logout', json={}).json['loggedIn'])
                 self.assertTrue(any(p == '/prod-api/logout' and 'memory-session-secret' in c for p,c in observed))

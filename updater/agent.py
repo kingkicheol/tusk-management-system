@@ -387,12 +387,23 @@ def handler(updater):
     return Handler
 
 
+def publish_web_key(key_file, directory):
+    """Expose only the internal credential to the read-only web socket mount."""
+    directory = Path(directory)
+    web_key, temporary = directory/'web.key', directory/'web.key.tmp'
+    with open(temporary, 'w', opener=lambda name, flags: os.open(name, flags, 0o600)) as out:
+        out.write(Path(key_file).read_text())
+    os.chown(temporary,0,10001);os.chmod(temporary,0o440);os.replace(temporary,web_key)
+
+
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--config',required=True);args=parser.parse_args()
     cfg=json.loads(Path(args.config).read_text())
     updater=Updater(cfg['deployDir'],cfg['stateDir'],cfg['keyFile'])
     path=Path('/run/tms-updater/control.sock')
     path.parent.mkdir(mode=0o750,parents=True,exist_ok=True);os.chown(path.parent,0,10001);os.chmod(path.parent,0o750)
+    # Runtime-only copy for the unprivileged web proxy; the browser never sees it.
+    publish_web_key(updater.key_file, path.parent)
     if path.exists():path.unlink()
     class Server(socketserver.ThreadingMixIn,socketserver.UnixStreamServer):daemon_threads=True
     with Server(str(path),handler(updater)) as server:

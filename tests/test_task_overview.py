@@ -39,6 +39,7 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(packet['completed']['taskId'], 'C3', 'Choose endTime, not creation order')
         self.assertEqual([row['taskId'] for row in packet['running']], ['R1', 'R2'])
         self.assertEqual(packet['next']['taskId'], 'Q-first')
+        self.assertEqual([row['taskId'] for row in packet['queued']], ['Q-first','Q-later','Q-low'])
         self.assertEqual(packet['errors'], {})
 
     def test_shared_cache_and_task_transition(self):
@@ -60,6 +61,17 @@ class OverviewTests(unittest.TestCase):
                                 task('Q3', 'CREATED', priority=30)]
         self.assertEqual(self.feed.read()['next']['taskId'], 'Q3')
         self.assertTrue(any(call.args[1].get('pageNum') == 2 for call in self.rpc.call_args_list))
+
+    def test_queue_failure_retains_previous_cards_and_marks_them_stale(self):
+        self.data['CREATED']=[task('Q1','CREATED')]
+        self.feed.read();self.feed.next_read=0
+        def fail_queue(path,body,cfg):
+            if body.get('status')=='CREATED':raise TimeoutError('queue offline')
+            return self.query(path,body,cfg)
+        self.rpc.side_effect=fail_queue
+        packet=self.feed.read()
+        self.assertEqual([row['taskId'] for row in packet['queued']],['Q1'])
+        self.assertIn('next',packet['errors'])
 
     def test_old_history_expands_window_without_scanning_forever(self):
         self.rpc.side_effect = lambda path, body, cfg: [] if body.get('endTime4Begin') else self.query(path, body, cfg)
@@ -98,6 +110,7 @@ class OverviewTests(unittest.TestCase):
         packet = self.feed.read()
         self.assertIsNone(packet['completed'])
         self.assertEqual(packet['running'], [])
+        self.assertEqual(packet['queued'], [])
         self.assertEqual(set(packet['errors']), {'completed', 'running', 'next'})
         self.assertEqual(packet['updatedAt'], dict(completed=0, running=0, next=0))
 

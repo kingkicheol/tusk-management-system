@@ -1,7 +1,8 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 class Element {
-  constructor(){this.children=[];this.textContent='';this.title='';this.hidden=false;this.classes={};this.classList={toggle:(key,value)=>this.classes[key]=value,add:key=>this.classes[key]=true,remove:key=>delete this.classes[key]};}
+  constructor(){this.children=[];this.textContent='';this.title='';this.hidden=false;this.classes={};this.style={};this.events={};this.classList={toggle:(key,value)=>this.classes[key]=value,add:key=>this.classes[key]=true,remove:key=>delete this.classes[key]};}
   append(node){this.children.push(node);}
+  setAttribute(key,value){this[key]=value;}addEventListener(key,handler){this.events[key]=handler;}getBoundingClientRect(){return {height:100};}
   replaceChildren(){this.children=[];}
   querySelector(selector){return selector==='.task-summary-card'?this.children.find(node=>node.className?.startsWith('task-summary-card'))||null:null;}
 }
@@ -9,7 +10,7 @@ const elements=new Map(),$=id=>{if(!elements.has(id))elements.set(id,new Element
 const c=vm.createContext({$,Date,Number,Array,Object,JSON,String,document:{hidden:false,createElement:()=>new Element(),addEventListener(){}},sample:false,config:{host:'A',port:7777,scheme:'http'},setTimeout:()=>1,clearTimeout(){}});
 const source=fs.readFileSync('static/tasks.js','utf8').replace(/^pollTaskOverview\(\);$/m,'');
 vm.runInContext(source,c);
-const run=code=>vm.runInContext(code,c),task=id=>({taskId:id,pick:'a1',drop:'b1',config:'DEF',robotId:'R1',priority:10,createTime:Date.now(),startTime:Date.now(),endTime:Date.now()});
+const run=code=>vm.runInContext(code,c),task=id=>({taskId:id,pick:'a1',drop:'b1',config:'DEF',robotId:'R1',priority:10,createTime:Date.now(),startTime:Date.now(),endTime:Date.now(),canCancel:true});
 c.packet={completed:task('C'),running:[task('R1'),task('R2')],next:task('Q'),errors:{},updatedAt:{completed:1,running:1,next:1}};
 run('renderTaskOverview(packet)');
 assert.equal($('overview-completed').children.length,1);
@@ -25,6 +26,41 @@ run('moveOverviewCarousel(1)');
 assert.equal($('overview-position').textContent,'2 / 2');
 assert.equal($('overview-running').children[0].hidden,true);
 assert.equal($('overview-running').children[1].hidden,false);
+const runningCancel=$('overview-running').children[1].children.find(node=>node.className==='task-summary-cancel');
+assert.equal(runningCancel.disabled,false);
+assert.equal($('overview-completed').children[0].children.some(node=>node.className==='task-summary-cancel'),false);
+c.cancelListedTask=(task,options)=>{c.cancelTask=task;c.cancelOptions=options;};
+runningCancel.onclick({stopPropagation(){}});assert.equal(c.cancelTask.taskId,'R2');assert.equal(c.cancelOptions.overview,true);
+c.packet.queued=[task('Q1'),task('Q2'),task('Q3'),task('Q4'),task('Q5'),task('Q6'),task('Q7'),task('Q8')];
+run('renderTaskOverview(packet)');
+assert.equal($('overview-queued-count').textContent,'8');
+assert.equal($('overview-queue-position').textContent,'1 / 8');
+assert.equal($('overview-next').children[0].classes['queue-current'],true);
+assert.equal($('overview-next').children[1].classes['queue-current'],false);
+assert.equal($('overview-next').children[7].hidden,true,'Only nearby cards need layout');
+const queuedCancel=card=>card.children.find(node=>node.className==='task-summary-cancel');
+assert.equal(queuedCancel($('overview-next').children[0]).disabled,false);
+assert.equal(queuedCancel($('overview-next').children[1]).disabled,true,'Background cards cannot receive cancel clicks');
+const queuedCard=$('overview-next').children[1];
+let prevented=0;
+$('overview-next').events.wheel({deltaY:100,deltaX:0,preventDefault(){prevented++;},stopPropagation(){}});
+assert.equal($('overview-queue-position').textContent,'2 / 8');assert.equal(prevented,1);
+$('overview-next').events.wheel({deltaY:100,deltaX:0,preventDefault(){},stopPropagation(){}});
+assert.equal($('overview-queue-position').textContent,'2 / 8','Inertial wheel events must not skip through the queue');
+assert.equal($('overview-next').children[1].classes['queue-current'],true);
+run('renderTaskOverview(packet)');assert.equal($('overview-next').children[1],queuedCard);assert.equal($('overview-queue-position').textContent,'2 / 8');
+$('overview-next').events.keydown({key:'ArrowDown',preventDefault(){},stopPropagation(){}});
+assert.equal($('overview-queue-position').textContent,'3 / 8');
+run('moveOverviewQueue(-1)');
+c.packet.queued=c.packet.queued.slice(1);run('renderTaskOverview(packet)');
+assert.equal($('overview-queue-position').textContent,'1 / 7','Viewed task is preserved when another queued task disappears');
+c.packet.queued.unshift(task('HIGH-PRIORITY'));run('renderTaskOverview(packet)');
+assert.equal(run('overviewQueuedId'),'HIGH-PRIORITY','At the front of the deck, follow the latest next task');
+c.packet.errors={next:'offline'};run('renderTaskOverview(packet)');assert.equal(queuedCancel($('overview-next').children[0]).disabled,true);
+c.packet.errors={};run('renderTaskOverview(packet)');
+run('overviewReceived=0;updateOverviewCancelControls()');assert.equal(queuedCancel($('overview-next').children[0]).disabled,true,'Expired snapshots cannot cancel');
+run('renderTaskOverview(packet)');
+c.config.host='OTHER';run('updateOverviewCancelControls()');assert.equal(runningCancel.disabled,true,'Old scope cards cannot cancel');c.config.host='A';run('updateOverviewCancelControls()');
 const focusedCard=$('overview-running').children[1];
 run('renderTaskOverview(packet)');
 assert.equal($('overview-running').children[1],focusedCard,'Unchanged polling must not rebuild or flash the active card');
@@ -41,7 +77,7 @@ run('renderTaskOverview(packet)');
 assert.equal($('overview-completed-section').classes['overview-stale'],true);
 assert.equal($('overview-running-section').classes['overview-stale'],false);
 assert.equal($('task-overview-state').hidden,false);
-c.packet={completed:null,running:[],next:null,errors:{completed:'offline'},updatedAt:{completed:0}};
+c.packet={completed:null,running:[],queued:[],next:null,errors:{completed:'offline'},updatedAt:{completed:0}};
 run('renderTaskOverview(packet)');
 assert.equal($('overview-completed').children[0].textContent,'조회하지 못했습니다.');
 assert.equal($('overview-next').children[0].textContent,'대기 중인 태스크가 없습니다.');

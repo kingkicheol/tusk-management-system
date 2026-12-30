@@ -39,6 +39,22 @@ class TaskControlTests(unittest.TestCase):
     def sends(self):
         return [call for call in self.rpc.call_args_list if call.args[0] == '/rpc/task/cancel']
 
+    def test_overview_cancellation_flags_are_local_batched_and_do_not_mutate_cache(self):
+        packet=dict(running=[dict(taskId='R1',status='EXECUTING')],queued=[dict(taskId='T1',status='CREATED'),dict(taskId='Q2',status='CREATED')],errors={})
+        self.control.save_state(self.cfg,'T1','uncertain')
+        decorated=self.control.overview(packet)
+        self.assertTrue(decorated['running'][0]['canCancel'])
+        self.assertFalse(decorated['queued'][0]['canCancel'])
+        self.assertTrue(decorated['queued'][1]['canCancel'])
+        self.assertEqual(decorated['next']['taskId'],'T1')
+        self.assertNotIn('canCancel',packet['running'][0])
+        self.rpc.assert_not_called()
+        packet['errors']={'next':'offline'}
+        self.assertFalse(any(task['canCancel'] for task in self.control.overview(packet)['queued']))
+        self.cfg['host']='other-server'
+        packet['errors']={}
+        self.assertTrue(self.control.overview(packet)['queued'][0]['canCancel'])
+
     def test_waiting_cancel_fresh_checks_exact_id_and_duplicate_block(self):
         self.control.cancel('T1')
         self.assertEqual(len(self.sends()), 1)

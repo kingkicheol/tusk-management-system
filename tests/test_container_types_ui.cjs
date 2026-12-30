@@ -41,7 +41,9 @@ async function main(){
   run("waypointRows=[{select:{value:'via1'},step:{},caption:{},remove:{},picker:{sync(){}}}]");
   let resolve;
   c.api=url=>{assert.equal(url,'/api/container-types');return new Promise(r=>{resolve=r;});};
+  $('task-mode').value='clear';
   const loading=run('loadP2GContainerTypes()');
+  assert.equal($('task-mode').value,'single');assert.equal($('task-mode').disabled,true);
   assert.equal($('task-container-type').disabled,true);
   assert.equal($('send-task').disabled,true);
   resolve(types);await loading;

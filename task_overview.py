@@ -30,7 +30,7 @@ class TaskOverview:
         self.reset()
 
     def reset(self):
-        self.values = dict(completed=None, running=[], next=None)
+        self.values = dict(completed=None, running=[], next=None, queued=[])
         self.updated = dict(completed=0, running=0, next=0)
         self.errors = {}
         self.next_read = 0
@@ -125,7 +125,9 @@ class TaskOverview:
                             value = sorted(self.rows('EXECUTING', cfg), key=lambda row: (row['startTime'] or row['createTime'] or 0, row['taskId']))
                         else:
                             rows = self.rows('CREATED', cfg)
-                            value = min(rows, key=lambda row: (-(row['priority'] if row['priority'] is not None else -math.inf), row['createTime'] if row['createTime'] is not None else math.inf, row['taskId'])) if rows else None
+                            queued = sorted(rows, key=lambda row: (-(row['priority'] if row['priority'] is not None else -math.inf), row['createTime'] if row['createTime'] is not None else math.inf, row['taskId']))
+                            value = queued[0] if queued else None
+                            self.values['queued'] = queued
                         self.values[section] = value
                         self.updated[section] = time.time() * 1000
                     except Exception as exc:

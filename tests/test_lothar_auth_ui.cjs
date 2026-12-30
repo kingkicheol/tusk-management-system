@@ -33,12 +33,19 @@ async function main(){
   c.api=async()=>({loggedIn:false,configured:false,host:'server-b'});await $('lothar-logout').onclick();
   assert.equal($('lothar-auth-state').textContent,'미로그인');
   run("renderLotharAuth({autoLogin:true,autoLoginError:'자동 로그인에 실패했습니다.',loggedIn:false})");
+  assert.equal($('lothar-auth-card').hidden,true);
   assert.match($('lothar-auth-note').textContent,/환경변수/);
   assert.match($('lothar-auth-message').textContent,/자동 로그인에 실패/);
+  run('renderLotharAuth({loggedIn:false,configured:false})');
+  assert.equal($('lothar-auth-card').hidden,true,'Initial scope reset must not flash the login card');
   run('renderLotharAuth({autoLogin:true,loggedIn:true,configured:true})');
+  assert.equal($('lothar-auth-card').hidden,true);
   assert.equal($('lothar-auth-message').textContent,'');
   run('renderLotharAuth({autoLogin:true,autoLoginPaused:true})');
+  assert.equal($('lothar-auth-card').hidden,true);
   assert.match($('lothar-auth-note').textContent,/일시 중지/);
+  run('renderLotharAuth({autoLogin:false,loggedIn:false,configured:false})');
+  assert.equal($('lothar-auth-card').hidden,false,'Manual installations retain the login card');
   console.log('Lothar login UI: immediate password clearing, no browser storage, duplicate prevention, expiry, host changes and logout passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

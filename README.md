@@ -111,11 +111,11 @@ append 직후 추가 상세가 조회에 늦게 반영되면 읽기만 반복하
 
 워크벤치(유형 40)를 클릭하면 오른쪽에 Deliver Material 패널이 열립니다. 첫 클릭은 Pick, 두 번째는 Drop이며, 이후 클릭은 Drop을 변경합니다. 이미 선택한 워크벤치를 다시 클릭하거나 각 칸의 × 버튼을 누르면 해당 선택만 취소됩니다. 다음 지도 클릭은 마지막으로 취소한 칸을 먼저 채웁니다. 패널의 선택 상자에서도 각각 바꾸거나 빈 항목으로 취소할 수 있습니다. 오른쪽 위 ×로 창을 닫으면 Pick/Drop과 지도 강조 표시를 초기화하고 새 Task ID를 준비합니다. 일반 포인트와 저장 위치 등 다른 유형은 기존 상세 정보만 표시합니다.
 
-Task Configuration은 `/rpc/task/config`의 이름 목록에서 선택합니다. DEF가 있으면 기본으로 선택합니다. 서버에서 구성한 작업의 의미가 Pick → Drop인지 확인하고 선택하세요. Mode는 Single time만 지원하며 반복 작업은 생성하지 않습니다.
+Task Configuration은 `/rpc/task/config`의 이름 목록에서 선택합니다. DEF가 있으면 기본으로 선택합니다. 서버에서 구성한 작업의 의미가 Pick → Drop인지 확인하고 선택하세요. Mode에서 **Single time / Clear the warehouse**를 선택합니다. Single time은 기존 `/rpc/task/create`로 한 번 전송합니다. Clear the warehouse는 Huskar와 동일한 `/prod-api/huskar/createHuskarTask`에 `taskType=SEND_TASK`, `taskMode=CLEAR`를 전달하며 `targets`는 JSON 문자열입니다. 화물이 있는 Pick과 빈 Drop을 최신 상태로 검증하고 Huskar 작업 설정 조회 권한을 확인한 뒤 한 번만 요청합니다. 실제 개별 태스크 생성·진행은 Huskar가 관리하며 TMS가 운반 요청을 반복 전송하지 않습니다. Lothar 로그인(또는 서버 자동 로그인)과 Huskar 작업 생성 권한이 필요합니다. P to G는 기존 Single time 방식으로 제한합니다.
 
 작업 ID는 자동으로 생성합니다. HTTP 서버 IP로 접속해 `crypto.randomUUID()`를 사용할 수 없을 때는 HTTP에서도 제공되는 `crypto.getRandomValues()`로 UUID v4를 생성합니다. 같은 전송의 재시도·결과 조회에는 기존 ID를 유지하고 새 작업을 시작할 때만 새 ID를 생성합니다.
 
-Task Name은 API에 별도의 표시 이름 필드가 없어 고유 `taskId`로 전송합니다. 기본값은 `WEB-<UUID>`입니다. 전송 예:
+Single time의 Task Name은 API에 별도의 표시 이름 필드가 없어 고유 `taskId`로 전송합니다. Clear the warehouse에서는 이 값을 Huskar의 `taskName`으로 사용하며 생성된 개별 태스크 ID라고 표시하지 않습니다. 결과를 확인하지 못하면 이 요청 이름으로 Huskar 기록을 확인하고 자동 재전송하지 않습니다. 기본값은 `WEB-<UUID>`입니다. 전송 예:
 
 ```json
 {"taskId":"WEB-고유ID","targets":["A1","B2"],"configId":"DEF"}
@@ -211,7 +211,7 @@ SLAM 배경의 흰색은 투명하게 표시하고 벽은 검은색+원래 농�
 
 ## 화면에서 TAR 업데이트
 
-설정의 **TAR 파일로 업데이트**에서 관리자 업데이트 키와 배포 TAR을 입력해 검사·업데이트합니다. Ubuntu 업데이트 서비스는 새 배포의 `sudo bash install.sh`로 최초 한 번 설치합니다. 이후에는 화면에서 새 버전을 올리고, 실패하면 이전 이미지와 데이터로 복구합니다. [최초 설치와 운영 안내](WEB_UPDATES.md)를 참고하세요. Deliver 창과 태스크 목록은 바깥 클릭으로도 닫을 수 있으며 지도에서 다른 대상을 선택하거나 명령을 전송 중일 때는 선택 흐름을 유지합니다.
+설정의 **TAR 파일로 업데이트**에서 별도의 TMS 관리자 계정으로 로그인한 뒤 배포 TAR을 검사·업데이트합니다. 지도·운반 작업 화면은 로그인 없이 기존처럼 사용합니다. 관리자 세션은 브라우저별 최대 30분이며 로그아웃·TMS 재시작 시 해제됩니다. `.env`의 `TMS_UPDATE_ADMIN_USERNAME`, `TMS_UPDATE_ADMIN_PASSWORD`로 계정을 지정하고 관리자 업데이트 키는 서버 내부에서만 사용합니다. v1.6.0 최초 적용 시 새 Compose와 호스트 서비스 반영을 위해 TAR을 기존 설치 폴더에 풀고 `sudo bash install.sh`를 한 번 실행합니다. Ubuntu 업데이트 서비스는 새 배포의 `sudo bash install.sh`로 최초 한 번 설치합니다. 이후에는 화면에서 새 버전을 올리고, 실패하면 이전 이미지와 데이터로 복구합니다. [최초 설치와 운영 안내](WEB_UPDATES.md)를 참고하세요. Deliver 창과 태스크 목록은 바깥 클릭으로도 닫을 수 있으며 지도에서 다른 대상을 선택하거나 명령을 전송 중일 때는 선택 흐름을 유지합니다.
 
 배포 이미지에서는 샘플 보기와 샘플 API를 제공하지 않으며, 미연결 시 서버 연결 없음을 표시합니다. 샘플은 로컬 Flask 개발 실행에서만 기본 활성화됩니다.
 

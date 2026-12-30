@@ -73,15 +73,32 @@ class TaskControl:
         with closing(sqlite3.connect(self.db_path)) as db, db:
             db.execute('INSERT INTO cancellations VALUES (?,?,?) ON CONFLICT(server,task_id) DO UPDATE SET state=excluded.state', (self.server(cfg), ident, state))
 
-    def reason(self, task, cfg, robots=None, details=None):
+    def reason(self, task, cfg, robots=None, details=None, cancel_states=None):
         if task_indicator(task)[0] == 'red' or task['status'] not in ('CREATED', 'EXECUTING'):
             return '완료·취소된 태스크는 취소할 수 없습니다.'
-        state = self.state(cfg, task['taskId'])
+        state = cancel_states.get(task['taskId']) if cancel_states is not None else self.state(cfg, task['taskId'])
         if state in ('pending', 'uncertain', 'accepted'):
             return '이미 취소 요청을 보냈습니다. Lothar에서 결과를 확인해 주세요.'
         # Lothar decides whether the current robot operation can be cancelled.
         # Pickup/load information remains visible, but no longer disables cancel.
         return ''
+
+    def overview(self, packet):
+        """Decorate cached summary copies without extra upstream/detail requests."""
+        cfg = self.settings()
+        with closing(sqlite3.connect(self.db_path)) as db:
+            states = dict(db.execute('SELECT task_id,state FROM cancellations WHERE server=?', (self.server(cfg),)))
+        result = dict(packet)
+        for section, error_key in (('running', 'running'), ('queued', 'next')):
+            tasks = [dict(task) for task in packet.get(section, [])]
+            for task in tasks:
+                reason = self.reason(task, cfg, cancel_states=states)
+                if packet.get('errors', {}).get(error_key):
+                    reason = '최신 상태를 조회하지 못했습니다.'
+                task.update(canCancel=not reason, cancelReason=reason)
+            result[section] = tasks
+        result['next'] = result['queued'][0] if result['queued'] else None
+        return result
 
     def decorate(self, packet):
         cfg = self.settings()

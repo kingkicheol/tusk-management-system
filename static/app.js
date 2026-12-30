@@ -323,6 +323,7 @@ function resetTask() {
   selectionError='';
   nextTaskSlot='pick';
   taskFinished=false;taskBlocked=false;
+  $('task-mode').value='single';
   $('task-pick').value='';$('task-drop').value='';$('task-id').value=newTaskId();
   if(typeof resetWaypoints==='function')resetWaypoints();
   if(typeof resetP2GContainerSelection==='function')resetP2GContainerSelection();
@@ -442,6 +443,7 @@ for(const slot of ['pick','drop']) {
   if($(`clear-task-${slot}`))$(`clear-task-${slot}`).onclick=()=>clearTaskSlot(slot);
 }
 $('task-config').addEventListener('change',updateTaskControls);
+$('task-mode').addEventListener('change',updateTaskControls);
 $('close-task').onclick=closeTaskPanel;
 $('reset-task').onclick=resetTask;
 function toggleSettings(open,restoreFocus=true) {
@@ -474,11 +476,11 @@ $('task-form').addEventListener('submit',async e=>{
   document.querySelectorAll('button, input, select').forEach(el=>el.disabled=true);
   try {
     const response=await api(payload.deliveryMode==='p2g'?'/api/tasks/p2g':'/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-    taskFinished=true;$('task-result').textContent=`작업 생성 요청이 수락되었습니다. ${response.targets.join(' → ')} · Task ID: ${response.taskId}`;
-    $('task-result').className='success';status(`${response.routePending?response.message:'작업 전송 완료'} · ${response.taskId}`);
+    taskFinished=true;$('task-result').textContent=`${response.warehouseRequest?'창고 비우기 요청이 수락되었습니다.':'작업 생성 요청이 수락되었습니다.'} ${response.targets.join(' → ')} · ${response.warehouseRequest?'요청 이름':'Task ID'}: ${response.taskId}`;
+    $('task-result').className='success';status(`${response.routePending||response.warehouseRequest?response.message:'작업 전송 완료'} · ${response.taskId}`);
   } catch(error) {
     taskBlocked=!(error.submitted===false&&error.retryable===true);
-    $('task-result').textContent=error.message+(error.submitted===false?'':' Task ID: '+payload.taskId);
+    $('task-result').textContent=error.message+(error.submitted===false?'':(payload.mode==='clear'?' 요청 이름: ':' Task ID: ')+payload.taskId);
     $('task-result').className='error';status(error.submitted===false?'작업 전송이 차단되었습니다. 사유를 확인하세요.':'작업 전송 결과를 확인하세요.',true);
   } finally {
     taskSending=false;document.querySelectorAll('button,input,select').forEach(el=>el.disabled=false);updateTaskControls();if(typeof updateStockMenu==='function')updateStockMenu();

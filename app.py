@@ -28,6 +28,7 @@ from task_edit import TaskEdit, EditError
 from robot_move import RobotMove, MoveError
 from lothar_auth import LotharAuth, AuthError, lothar_web_url
 from update_client import UpdateClient, UpdateClientError, MAX_UPLOAD, ACTIVE_PHASES
+from update_admin import UpdateAdmin, COOKIE_NAME, SESSION_SECONDS
 from waypoint_flow import WaypointFlow, RouteError, prepare_route
 from container_types import container_types
 from p2g_config import validate_append_config
@@ -102,6 +103,7 @@ def create_app(data_dir=None):
 
     lothar_auth = LotharAuth(settings)
     update_client = UpdateClient()
+    update_admin = UpdateAdmin()
 
     @app.before_request
     def update_guard():
@@ -120,16 +122,49 @@ def create_app(data_dir=None):
     def update_status():
         return jsonify(currentVersion=(ROOT/'VERSION').read_text().strip(), **update_client.status())
 
+    def update_same_origin():
+        origin = request.headers.get('Origin')
+        return (not origin or origin.rstrip('/') == request.host_url.rstrip('/')) and request.headers.get('Sec-Fetch-Site') != 'cross-site'
+
+    @app.route('/api/update/auth', methods=['GET', 'POST', 'DELETE'])
+    def update_auth():
+        token = request.cookies.get(COOKIE_NAME)
+        if request.method == 'GET':
+            return jsonify(update_admin.status(token))
+        if not update_same_origin():
+            return jsonify(error='다른 사이트에서 보낸 인증 요청은 허용하지 않습니다.'), 403
+        try:
+            if request.method == 'DELETE':
+                update_admin.require(token, request.headers.get('X-TMS-Update-CSRF', ''))
+                update_admin.logout(token)
+                response = jsonify(update_admin.status(None))
+                response.delete_cookie(COOKIE_NAME, path='/api/update', httponly=True, samesite='Strict')
+                return response
+            if not request.is_json or not request.content_length or request.content_length > 8192:
+                return jsonify(error='관리자 로그인 정보를 확인하세요.'), 400
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict):
+                return jsonify(error='관리자 로그인 정보를 확인하세요.'), 400
+            password = body.pop('password', None)
+            try:
+                token, packet = update_admin.login(body.get('username'), password, token)
+            finally:
+                password = None
+            response = jsonify(packet)
+            response.set_cookie(COOKIE_NAME, token, max_age=SESSION_SECONDS, path='/api/update',
+                                secure=request.is_secure, httponly=True, samesite='Strict')
+            return response
+        except UpdateClientError as exc:
+            return jsonify(error=str(exc)), exc.status
+
     @app.post('/api/update/upload')
     @app.post('/api/update/apply')
     def update_request():
-        origin = request.headers.get('Origin')
-        if origin and origin.rstrip('/') != request.host_url.rstrip('/'):
+        if not update_same_origin():
             return jsonify(error='다른 사이트에서 보낸 업데이트 요청은 허용하지 않습니다.'), 403
-        key = request.headers.get('X-TMS-Update-Key','')
-        if not key:
-            return jsonify(error='관리자 업데이트 키를 입력하세요.'), 403
         try:
+            update_admin.require(request.cookies.get(COOKIE_NAME), request.headers.get('X-TMS-Update-CSRF', ''))
+            key = update_admin.internal_key()
             if request.path.endswith('/upload'):
                 if request.mimetype != 'application/octet-stream' or not request.content_length or not 0 < request.content_length <= MAX_UPLOAD:
                     return jsonify(error='1GB 이하의 배포 TAR을 선택하세요.'), 400
@@ -150,7 +185,7 @@ def create_app(data_dir=None):
         if ":" in host:
             host = f"[{host}]"
         url = f'{cfg["scheme"]}://{host}:{cfg["port"]}{path}'
-        private_api = path.startswith(('/task/taskLothar/', '/tkmap/mapStorage/')) or path == '/monitor/client/move' or path.startswith('/task/taskLego/getTaskLegoDetail?')
+        private_api = path.startswith(('/task/taskLothar/', '/tkmap/mapStorage/')) or path in ('/monitor/client/move', '/huskar/createHuskarTask', '/huskar/lego/data') or path.startswith('/task/taskLego/getTaskLegoDetail?')
         if private_api:
             url = lothar_web_url(cfg, path)
         headers = {"Accept": "application/json"}
@@ -181,9 +216,17 @@ def create_app(data_dir=None):
             raise
         if len(raw) > 16 * 1024 * 1024:
             raise ValueError("API 응답이 16MB를 초과했습니다.")
+        # Huskar uses native HTTP acknowledgements as well as RPC envelopes.
+        # A blank 2xx acknowledgement must not trigger a second batch request.
+        if path == '/huskar/createHuskarTask' and not raw.strip():
+            return None
         result = json.loads(raw)
         if isinstance(result, dict) and result.get('code') == 401:
             lothar_auth.invalidate(cfg, token, cookies)
+        if path == '/huskar/lego/data' and isinstance(result, list):
+            return result
+        if path == '/huskar/createHuskarTask' and (result is None or result is True):
+            return result
         if path in ('/task/taskLothar/data', '/tkmap/mapStorage/data') and isinstance(result, dict) and 'code' not in result and isinstance(result.get('content'), list):
             return result['content']
         if not isinstance(result, dict) or result.get("code") != 200:
@@ -209,7 +252,10 @@ def create_app(data_dir=None):
 
     @app.get("/")
     def index():
-        return render_template("index.html",sample_enabled=app.config['SAMPLE_ENABLED'],server_host_managed=settings()['hostManaged'])
+        cfg = settings()
+        return render_template("index.html",sample_enabled=app.config['SAMPLE_ENABLED'],
+                               server_host_managed=cfg['hostManaged'],
+                               lothar_auto_login=lothar_auth.auto_configured(cfg))
 
     robot_feed = RobotFeed(settings, rpc, token_provider=lothar_auth.token)
     storage_feed = StorageFeed(settings, rpc)
@@ -279,7 +325,7 @@ def create_app(data_dir=None):
 
     @app.get('/api/task-overview')
     def task_status_overview():
-        packet = task_overview.read()
+        packet = task_control.overview(task_overview.read())
         waypoint_flow.decorate({'tasks': packet['running']})
         return jsonify(packet)
 
@@ -505,10 +551,15 @@ def create_app(data_dir=None):
             raise ValueError('경유지를 사용하려면 P to G를 선택하세요.')
         if pick == drop:
             raise ValueError("Pick과 Drop은 서로 다른 대상을 선택하세요.")
-        if body.get("mode") != "single":
-            raise ValueError("현재는 Single time 모드만 지원합니다.")
+        mode = body.get('mode')
+        if mode not in ('single', 'clear'):
+            raise ValueError('Single time 또는 Clear the warehouse 모드를 선택하세요.')
+        if delivery_mode == 'p2g' and mode != 'single':
+            raise ValueError('P to G는 Single time 모드로 전송하세요.')
         cfg = settings()  # Keep the same upstream server throughout validation and dispatch.
         payload = {"taskId": task_id, "targets": [pick, drop], "configId": config_id}
+        if mode == 'clear':
+            payload['taskMode'] = 'CLEAR'
         if delivery_mode == 'p2g':
             payload.update(targets=[pick, *waypoints, drop], deliveryMode='p2g', containerTypeId=body.get('containerTypeId'))
         fingerprint = json.dumps({"host": cfg['host'], "port": cfg['port'], "scheme": cfg['scheme'], "mapName": name, **payload}, sort_keys=True)
@@ -536,6 +587,18 @@ def create_app(data_dir=None):
                 raise ValueError("서버에 등록된 Task Configuration을 선택하세요.")
             validate_delivery(map_data, name, pick, drop, areas, rpc, cfg)
             plan = None
+            if mode == 'clear':
+                if not lothar_auth.status(verify=True)['loggedIn']:
+                    raise ValueError('Clear the warehouse는 Lothar에 로그인한 뒤 전송하세요.')
+                huskar_configs = rpc('/huskar/lego/data', cfg=cfg)
+                if not isinstance(huskar_configs, list) or not any(isinstance(c, dict) and c.get('name') == config_id for c in huskar_configs):
+                    raise ValueError('Huskar에서 선택한 Task Configuration을 확인하지 못했습니다. 계정 권한과 설정을 확인하세요.')
+                # Exact Huskar SEND_TASK shape: targets is a JSON string, not
+                # the public RPC array. taskName tracks the request, not child IDs.
+                payload = dict(position='', taskName=task_id, configId=config_id,
+                               taskMode='CLEAR', taskType='SEND_TASK', containerType='',
+                               aprNo='', group='', taskActions='',
+                               targets=json.dumps([pick, drop], ensure_ascii=False, separators=(',', ':')))
             if delivery_mode == 'p2g':
                 type_id = body.get('containerTypeId')
                 if not isinstance(type_id, int) or isinstance(type_id, bool) or not 0 <= type_id <= 2147483647:
@@ -562,7 +625,7 @@ def create_app(data_dir=None):
         except sqlite3.IntegrityError:
             return jsonify(error="이미 전송 중이거나 처리된 Task ID입니다.", submitted=False, retryable=False), 409
         try:
-            rpc("/rpc/task/create", payload, cfg)
+            rpc('/huskar/createHuskarTask' if mode == 'clear' else '/rpc/task/create', payload, cfg)
             if plan:
                 waypoint_flow.enqueue(task_id, cfg, plan)
         except RouteError as exc:
@@ -572,12 +635,15 @@ def create_app(data_dir=None):
         except LotharRejected as exc:
             with database() as db:
                 db.execute('UPDATE submissions SET state=? WHERE task_id=?', ('rejected', task_id))
-            return jsonify(error=f"{'[작업 생성 거부] ' if plan else ''}Lothar가 작업 요청을 거부했습니다: {exc}", taskId=task_id, submitted=True, retryable=False, failureStage='create_rejected', taskCreated=False, appendSubmitted=False), 400
+            return jsonify(error=f"{'[작업 생성 거부] ' if plan else ''}Lothar가 작업 요청을 거부했습니다: {exc}" + (f' · 요청 이름 {task_id}의 처리 내역을 Huskar에서 확인하세요. 자동 재전송하지 않습니다.' if mode == 'clear' else ''), taskId=task_id, submitted=True, retryable=False, failureStage='create_rejected', taskCreated=None if mode == 'clear' else False, appendSubmitted=False), 400
         except (ValueError, URLError, TimeoutError, OSError) as exc:
             with database() as db:
                 db.execute('UPDATE submissions SET state=? WHERE task_id=?', ('unknown', task_id))
-            return jsonify(error=f"{'[작업 생성 결과 미확인] ' if plan else ''}작업 전송 결과를 확인하지 못했습니다: {exc}. Task ID {task_id}를 Lothar에서 조회한 뒤 다음 작업을 진행하세요. 자동 재전송하지 않았습니다.", taskId=task_id, submitted=True, retryable=False, failureStage='create_uncertain', taskCreated=None, appendSubmitted=False), 502
+            identity = f'요청 이름 {task_id}를 Huskar 작업 기록에서' if mode == 'clear' else f'Task ID {task_id}를 Lothar에서'
+            return jsonify(error=f"{'[작업 생성 결과 미확인] ' if plan else ''}작업 전송 결과를 확인하지 못했습니다: {exc}. {identity} 조회한 뒤 다음 작업을 진행하세요. 자동 재전송하지 않았습니다.", taskId=task_id, submitted=True, retryable=False, failureStage='create_uncertain', taskCreated=None, appendSubmitted=False), 502
         result = {"ok": True, "taskId": task_id, "targets": [p['target'] for p in plan] if plan else [pick, drop], "configId": config_id}
+        if mode == 'clear':
+            result.update(warehouseRequest=True, mode='clear', message='창고 비우기 요청 접수 완료 · 개별 태스크 생성과 진행은 Huskar에서 관리합니다.')
         if plan:
             result.update(routePending=True, containerTypeId=type_id, message='Pick 작업 생성 완료 · Pick 완료와 Append Task Hook 대기를 확인한 뒤 경유지·Drop을 추가합니다.')
         with database() as db:

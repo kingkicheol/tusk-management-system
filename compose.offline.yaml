@@ -12,6 +12,8 @@ services:
       LOTHAR_LOGIN_HOST: "${LOTHAR_LOGIN_HOST:-}"
       LOTHAR_USERNAME: "${LOTHAR_USERNAME:-}"
       LOTHAR_PASSWORD: "${LOTHAR_PASSWORD:-}"
+      TMS_UPDATE_ADMIN_USERNAME: "${TMS_UPDATE_ADMIN_USERNAME:-}"
+      TMS_UPDATE_ADMIN_PASSWORD: "${TMS_UPDATE_ADMIN_PASSWORD:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

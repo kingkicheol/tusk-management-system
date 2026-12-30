@@ -14,7 +14,8 @@ from unittest.mock import patch
 
 from app import create_app
 from update_client import UpdateClient, UpdateClientError
-from updater.agent import Updater, handler
+from update_admin import UpdateAdmin
+from updater.agent import Updater, handler, publish_web_key
 from updater.package import validate_package, PackageError
 
 
@@ -96,6 +97,17 @@ class UpdateAgentTests(unittest.TestCase):
             kwargs['stdout'].write(b'backup data');out=None
         return SimpleNamespace(stdout=out)
 
+    @unittest.skipUnless(hasattr(__import__('os'), 'chown'), 'POSIX ownership required')
+    def test_internal_web_key_is_restricted_and_not_in_state(self):
+        directory=self.root/'runtime';directory.mkdir()
+        with patch('updater.agent.os.chown') as ownership:
+            publish_web_key(self.key,directory)
+        ownership.assert_called_once_with(directory/'web.key.tmp',0,10001)
+        self.assertEqual((directory/'web.key').read_text(),self.key.read_text())
+        self.assertEqual((directory/'web.key').stat().st_mode & 0o777,0o440)
+        self.assertFalse((directory/'web.key.tmp').exists())
+        self.assertNotIn(self.key.read_text(),self.agent.state_file.read_text())
+
     def test_success_preserves_configuration_and_only_recreates_tms(self):
         with patch.object(self.agent,'cleanup_after_success') as cleanup:
             self.agent.perform()
@@ -145,27 +157,41 @@ class UpdateAgentTests(unittest.TestCase):
 class UpdateProxyTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
-        self.client=create_app(self.temp.name).test_client()
+        env=patch.dict('os.environ',{'TMS_UPDATE_ADMIN_USERNAME':'admin','TMS_UPDATE_ADMIN_PASSWORD':'test-password'})
+        env.start();self.addCleanup(env.stop)
+        self.app=create_app(self.temp.name);self.client=self.app.test_client()
 
-    def test_key_and_origin_required_before_upload_and_no_secret_returned(self):
-        with patch.object(UpdateClient,'call',return_value={'phase':'ready','jobId':'J1'}) as call:
-            self.assertEqual(self.client.post('/api/update/upload',data=b'x',content_type='application/octet-stream').status_code,403)
-            self.assertEqual(self.client.post('/api/update/apply',json={'jobId':'J1'},headers={'Origin':'https://other.example','X-TMS-Update-Key':'secret'}).status_code,403)
+    def login(self):
+        response=self.client.post('/api/update/auth',json={'username':'admin','password':'test-password'})
+        self.assertEqual(response.status_code,200)
+        return {'X-TMS-Update-CSRF':response.json['csrfToken']}
+
+    def test_session_and_origin_required_before_upload_and_no_secret_returned(self):
+        with patch.object(UpdateClient,'call',return_value={'phase':'ready','jobId':'J1'}) as call, patch.object(UpdateAdmin,'internal_key',return_value='internal-secret'):
+            self.assertEqual(self.client.post('/api/update/upload',data=b'x',content_type='application/octet-stream').status_code,401)
+            self.assertEqual(self.client.post('/api/update/upload',data=b'x',content_type='application/octet-stream',headers={'X-TMS-Update-Key':'old-key'}).status_code,401)
+            headers=self.login()
+            self.assertEqual(self.client.post('/api/update/apply',json={'jobId':'J1'},headers={**headers,'Origin':'https://other.example'}).status_code,403)
             self.assertEqual(call.call_count,0)
-            reply=self.client.post('/api/update/upload',data=b'fake tar',content_type='application/octet-stream',headers={'X-TMS-Update-Key':'secret'})
+            reply=self.client.post('/api/update/upload',data=b'fake tar',content_type='application/octet-stream',headers=headers)
             self.assertEqual(reply.status_code,200);self.assertEqual(call.call_count,2)
-            self.assertNotIn('secret',reply.get_data(as_text=True));self.assertEqual(reply.headers['Cache-Control'],'no-store')
+            self.assertEqual(call.call_args.kwargs['key'],'internal-secret')
+            self.assertNotIn('internal-secret',reply.get_data(as_text=True));self.assertEqual(reply.headers['Cache-Control'],'no-store')
+            second=self.app.test_client()
+            self.assertEqual(second.post('/api/update/apply',json={'jobId':'J1'},headers=headers).status_code,401)
 
     def test_maintenance_blocks_commands_but_keeps_update_status_readable(self):
         with patch.object(UpdateClient,'status',return_value={'available':True,'phase':'switching'}):
             self.assertEqual(self.client.post('/api/settings',json={'host':'example'}).status_code,423)
             self.assertEqual(self.client.post('/api/tasks',json={}).json['submitted'],False)
             self.assertEqual(self.client.get('/api/update/status').status_code,200)
+            self.assertEqual(self.client.get('/api/update/auth').status_code,200)
         self.assertIn('version',self.client.get('/api/version').json)
 
     def test_tar_upload_has_its_own_large_limit(self):
-        with patch.object(UpdateClient,'call',return_value={'phase':'ready'}):
-            result=self.client.post('/api/update/upload',data=b'x'*(21*1024*1024),content_type='application/octet-stream',headers={'X-TMS-Update-Key':'test-key'})
+        headers=self.login()
+        with patch.object(UpdateClient,'call',return_value={'phase':'ready'}), patch.object(UpdateAdmin,'internal_key',return_value='internal-secret'):
+            result=self.client.post('/api/update/upload',data=b'x'*(21*1024*1024),content_type='application/octet-stream',headers=headers)
             self.assertEqual(result.status_code,200)
 
     def test_missing_agent_does_not_break_normal_local_settings(self):
@@ -200,4 +226,16 @@ class UnixUpdateIntegrationTests(unittest.TestCase):
                         client.call('/apply',payload={'jobId':packet['jobId']},key=key.read_text())
                         self.assertTrue(completed.wait(2));self.assertEqual(client.call('/status')['phase'],'succeeded')
                         self.assertNotIn(key.read_text(),agent.state_file.read_text())
+                        with patch.dict('os.environ',{'TMS_UPDATE_ADMIN_USERNAME':'admin','TMS_UPDATE_ADMIN_PASSWORD':'admin-password','TMS_UPDATER_KEY_FILE':str(key)}):
+                            web=create_app(root/'web-data').test_client()
+                            login=web.post('/api/update/auth',json={'username':'admin','password':'admin-password'})
+                            self.assertEqual(login.status_code,200)
+                            headers={'X-TMS-Update-CSRF':login.json['csrfToken']}
+                            reply=web.post('/api/update/upload',data=raw,content_type='application/octet-stream',headers=headers)
+                            self.assertEqual(reply.status_code,200,reply.json)
+                            self.assertNotIn(key.read_text(),reply.get_data(as_text=True))
+                            completed.clear()
+                            self.assertEqual(web.post('/api/update/apply',json={'jobId':reply.json['jobId']},headers=headers).status_code,200)
+                            self.assertTrue(completed.wait(2))
+
                 finally:server.shutdown();thread.join()

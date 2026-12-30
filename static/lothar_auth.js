@@ -7,6 +7,8 @@ function updateLotharAuthControls() {
 }
 function renderLotharAuth(packet) {
   lotharAuthPacket=packet;
+  // Preserve the server-rendered visibility during the initial scope reset.
+  if(typeof packet.autoLogin==='boolean')$('lothar-auth-card').hidden=packet.autoLogin;
   $('lothar-auth-state').textContent=packet.loggedIn?'로그인됨':packet.expired?'로그인 만료':packet.configured?'서버 토큰 설정됨':'미로그인';
   $('lothar-auth-state').className=packet.loggedIn?'connected':'';
   $('lothar-login-form').hidden=packet.loggedIn;

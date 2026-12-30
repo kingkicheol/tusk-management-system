@@ -26,6 +26,10 @@ class DeliveryTests(unittest.TestCase):
                              mapAreaList=[dict(areaName='A', allPoints=['a1', 'a3']), dict(areaName='B', allPoints=['a2', 'a4'])])
         self.calls = []
         self.configs = [dict(name=n) for n in ['DEF','DEF-P2G-PICK','DEF-P2G-MOVE','DEF-P2G-DROP']]
+        self.huskar_error=None
+        self.huskar_response=None
+        self.public_response=None
+        self.huskar_wrapped_configs=False
         self.invalid_pick_config=False
         self.types=[dict(containerTypeId=7,name='Pallet'),dict(containerTypeId=5,name='Shelf'),dict(containerTypeId=0,name='Type zero')]
         self.type_error=None
@@ -47,6 +51,10 @@ class DeliveryTests(unittest.TestCase):
                 owner.calls.append((path, payload))
                 if path == '/rpc/map/info':
                     value = owner.map_data
+                elif path == '/huskar/lego/data':
+                    if owner.huskar_error:raise owner.huskar_error
+                    assert urlsplit(req.full_url).port == 5555
+                    value = owner.configs
                 elif path == '/rpc/task/config':
                     value = owner.configs
                 elif path == '/task/taskLego/getTaskLegoDetail':
@@ -75,7 +83,9 @@ class DeliveryTests(unittest.TestCase):
                     if owner.append_error:
                         raise owner.append_error
                     value = None
-                elif path == '/rpc/task/create':
+                elif path in ('/rpc/task/create', '/huskar/createHuskarTask'):
+                    if path.startswith('/huskar/'):
+                        assert urlsplit(req.full_url).port == 5555
                     if owner.entered:
                         owner.entered.set()
                         if not owner.release.wait(5):
@@ -85,6 +95,12 @@ class DeliveryTests(unittest.TestCase):
                     value = None
                 else:
                     raise AssertionError(path)
+                if path == '/huskar/lego/data' and not owner.huskar_wrapped_configs:
+                    return io.BytesIO(json.dumps(value).encode())
+                if path == '/rpc/task/create' and owner.public_response is not None:
+                    return io.BytesIO(owner.public_response)
+                if path == '/huskar/createHuskarTask' and owner.huskar_response is not None:
+                    return io.BytesIO(owner.huskar_response)
                 return io.BytesIO(json.dumps(dict(code=200, data=value)).encode())
         self.patcher = patch('urllib.request.build_opener', return_value=Opener())
         self.patcher.start()
@@ -103,6 +119,109 @@ class DeliveryTests(unittest.TestCase):
         self.map_data['mapDataList'].append(dict(dataCode='500100', dataType=1))
         self.route_details = [dict(taskId='DELIVERY-1', taskDetailId=10, destText='a1', actionList=['pick'], status='EXECUTING')]
 
+
+    def test_clear_warehouse_uses_huskar_native_mode_once_and_retains_idempotency(self):
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
+            result=self.post(mode='clear',pick='A',drop='B')
+            repeat=self.post(mode='clear',pick='A',drop='B')
+        self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(result.json,repeat.json)
+        self.assertTrue(result.json['warehouseRequest'])
+        self.assertEqual(self.post(pick='A',drop='B').status_code,409,'Same ID cannot switch from a CLEAR request to a single task')
+        writes=[(p,b) for p,b in self.calls if p in ('/rpc/task/create','/huskar/createHuskarTask')]
+        self.assertEqual(writes,[('/huskar/createHuskarTask',dict(position='',taskName='DELIVERY-1',configId='DEF',taskMode='CLEAR',taskType='SEND_TASK',containerType='',aprNo='',group='',taskActions='',targets='["A","B"]'))])
+        self.assertNotIn('taskId',writes[0][1],'Request name is not a generated child task ID')
+        self.assertIn(('/huskar/lego/data',None),self.calls)
+
+    def test_huskar_raw_list_and_enveloped_list_are_both_supported(self):
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
+            for wrapped in (False,True):
+                self.huskar_wrapped_configs=wrapped
+                result=self.post(mode='clear',pick='A',drop='B',taskId='WRAPPED-'+str(wrapped))
+                self.assertEqual(result.status_code,200,result.json)
+        self.assertEqual(sum(p=='/huskar/createHuskarTask' for p,_ in self.calls),2)
+
+    def test_huskar_http_acknowledgements_are_not_reported_as_uncertain(self):
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
+            for index,raw in enumerate((b'',b'null',b'true')):
+                with self.subTest(raw=raw):
+                    self.huskar_response=raw
+                    result=self.post(mode='clear',pick='A',drop='B',taskId='ACK-'+str(index))
+                    self.assertEqual(result.status_code,200,result.json)
+                    self.assertTrue(result.json['warehouseRequest'])
+                    replay=self.post(mode='clear',pick='A',drop='B',taskId='ACK-'+str(index))
+                    self.assertEqual(replay.json,result.json)
+        self.assertEqual(sum(p=='/huskar/createHuskarTask' for p,_ in self.calls),3)
+        self.assertFalse(any(p=='/rpc/task/create' for p,_ in self.calls))
+
+    def test_public_rpc_does_not_accept_native_huskar_acknowledgements(self):
+        self.public_response=b'true'
+        result=self.post()
+        self.assertEqual(result.status_code,502,result.json)
+        self.assertIsNone(result.json['taskCreated'])
+        self.assertEqual(sum(p=='/rpc/task/create' for p,_ in self.calls),1)
+
+    def test_false_huskar_reply_remains_uncertain_and_is_not_replayed(self):
+        self.huskar_response=b'false'
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
+            result=self.post(mode='clear',pick='A',drop='B')
+            replay=self.post(mode='clear',pick='A',drop='B')
+        self.assertEqual(result.status_code,502,result.json)
+        self.assertIsNone(result.json['taskCreated'])
+        self.assertEqual(replay.status_code,409)
+        self.assertEqual(sum(p=='/huskar/createHuskarTask' for p,_ in self.calls),1)
+
+    def test_clear_mode_requires_login_and_fresh_cargo_checks(self):
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':False}):
+            result=self.post(mode='clear',pick='A',drop='B')
+        self.assertEqual(result.status_code,400)
+        self.assertFalse(result.json['submitted'])
+        self.assertIn('로그인',result.json['error'])
+        self.storages[0]['carrierId']=self.storages[2]['carrierId']=None
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
+            result=self.post(mode='clear',pick='A',drop='B')
+        self.assertFalse(result.json['submitted'])
+        self.assertIn('출고할 화물이 없습니다',result.json['error'])
+        self.assertFalse(any(p=='/huskar/createHuskarTask' for p,_ in self.calls))
+
+    def test_clear_mode_huskar_read_permission_failure_blocks_creation(self):
+        self.huskar_error=LotharRejected('Huskar permission denied')
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
+            result=self.post(mode='clear',pick='A',drop='B')
+        self.assertEqual(result.status_code,400)
+        self.assertFalse(result.json['submitted'])
+        self.assertIn('permission denied',result.json['error'])
+        self.assertFalse(any(p=='/huskar/createHuskarTask' for p,_ in self.calls))
+
+    def test_clear_mode_never_retries_or_falls_back_after_uncertain_send(self):
+        self.create_error=TimeoutError('request timeout')
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
+            result=self.post(mode='clear',pick='A',drop='B')
+            repeated=self.post(mode='clear',pick='A',drop='B')
+            duplicate=self.post(mode='clear',pick='A',drop='B',taskId='OTHER-ID')
+        self.assertEqual(result.status_code,502,result.json)
+        self.assertTrue(result.json['submitted'])
+        self.assertIsNone(result.json['taskCreated'])
+        self.assertIn('Huskar 작업 기록',result.json['error'])
+        self.assertEqual(repeated.status_code,409)
+        self.assertEqual(duplicate.status_code,409)
+        self.assertEqual(sum(p=='/huskar/createHuskarTask' for p,_ in self.calls),1)
+        self.assertFalse(any(p=='/rpc/task/create' for p,_ in self.calls))
+
+    def test_clear_mode_rejection_does_not_claim_no_child_tasks_exist(self):
+        self.create_error=LotharRejected('clear rejected')
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
+            result=self.post(mode='clear',pick='A',drop='B')
+        self.assertEqual(result.status_code,400)
+        self.assertIsNone(result.json['taskCreated'])
+        self.assertIn('Huskar에서 확인',result.json['error'])
+        self.assertEqual(sum(p=='/huskar/createHuskarTask' for p,_ in self.calls),1)
+
+    def test_unknown_mode_and_clear_p2g_are_rejected_without_writes(self):
+        for values in [dict(mode='invalid'),dict(mode='clear',deliveryMode='p2g',waypoints=['via1'])]:
+            result=self.post(**values)
+            self.assertEqual(result.status_code,400,result.json)
+        self.assertFalse(any(p in ('/rpc/task/create','/huskar/createHuskarTask') for p,_ in self.calls))
 
     def test_p2g_default_sends_named_actions_with_wire_wait_false(self):
         self.route_setup()

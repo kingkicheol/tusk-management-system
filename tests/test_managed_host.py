@@ -9,6 +9,18 @@ from app import create_app
 
 
 class ManagedHostTests(unittest.TestCase):
+    def test_auto_login_hides_entire_card_before_first_auth_request(self):
+        hidden = '<section id="lothar-auth-card" class="lothar-auth-card" aria-labelledby="lothar-auth-heading" hidden>'
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            'LOTHAR_LOGIN_HOST':'lothar.local', 'LOTHAR_USERNAME':'operator', 'LOTHAR_PASSWORD':'private-password'
+        }):
+            client = create_app(directory).test_client()
+            html = client.get('/').get_data(as_text=True)
+            self.assertIn(hidden, html)
+            self.assertNotIn('private-password', html)
+            with patch.dict(os.environ, {'LOTHAR_PASSWORD':''}):
+                self.assertNotIn(hidden, client.get('/').get_data(as_text=True))
+
     def test_environment_host_connects_without_saved_settings_or_credentials(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'LOTHAR_LOGIN_HOST':' 192.168.29.200 '}):
             client = create_app(directory).test_client()

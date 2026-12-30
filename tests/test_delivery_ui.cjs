@@ -65,6 +65,14 @@ async function main(){
     assert.equal(sent.body.containerTypeId,7);
     assert.equal($('task-panel').hidden,true);
   }
+  {
+    reset();delete c.waypointPayload;$('task-mode').value='clear';$('task-config').value='DEF';
+    let sent;c.fetch=async(url,options)=>{sent={url,body:JSON.parse(options.body)};return response(true,{taskId:'UI-1',targets:['A','B'],warehouseRequest:true,message:'창고 비우기 요청 접수'});};
+    await submit(event);
+    assert.equal(sent.url,'/api/tasks');assert.equal(sent.body.mode,'clear');
+    assert.match($('task-result').textContent,/요청 이름: UI-1/);assert.equal($('task-panel').hidden,true);
+    assert.ok(template.includes('<option value="clear">Clear the warehouse</option>'));
+  }
   console.log('Delivery UI: clear rejection reasons, editable preflight failures, uncertain-result block and double-click protection passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

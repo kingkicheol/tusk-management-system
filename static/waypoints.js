@@ -89,7 +89,7 @@ function updateWaypointControls() {
   const locked=busy||taskSending||taskFinished||taskBlocked;
   $('delivery-mode').disabled=locked;$('waypoint-add-row').hidden=!pToG();
   $('task-config-label').textContent=pToG()?'Pick Configuration':'Task Configuration';
-  if(pToG())$('task-config').disabled=true;
+  if(pToG()){$('task-config').disabled=true;$('task-mode').value='single';$('task-mode').disabled=true;}
   $('p2g-container-field').hidden=!pToG();
   $('task-container-type').required=pToG();
   $('task-container-type').disabled=!pToG()||locked||p2gContainerLoading||!p2gContainerTypes.length||p2gContainerScope!==containerTypeScope();
