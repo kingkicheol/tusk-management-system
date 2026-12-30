@@ -184,6 +184,7 @@ function layers() {
 function detail(point,element) {
   if(taskSending||(typeof moveSending!=='undefined'&&moveSending)) return;
   if(typeof selectRobot==='function')selectRobot(null);
+  if(typeof chooseWaypointPoint==='function'&&chooseWaypointPoint(point))return;
   if(point.dataType===40) { chooseWorkbench(point); return; }
   if(selected) selected.classList.remove('selected');
   selected=element;selected.classList.add('selected');
@@ -251,6 +252,7 @@ async function loadMap() {
   if(!name) throw Error('조회할 지도를 선택하세요.');
   status('지도 데이터를 불러오는 중입니다…');
   data=await api(`/api/map?name=${encodeURIComponent(name)}`);sample=false;currentMap=name;
+  if(typeof invalidateP2GContainerTypes==='function')invalidateP2GContainerTypes();
   taskConfigs=[];configMap='';
   $('mode').textContent='서버 데이터';$('map-title').textContent=name;
   loaded(`조회 완료 · ${new Date().toLocaleTimeString('ko-KR')} · 지도에 설정된 직선·곡선 경로를 표시합니다.`);
@@ -267,13 +269,15 @@ async function connect() {
   } catch(error) {disconnected();throw error;}
 }
 function disconnected() {
+  if(typeof invalidateP2GContainerTypes==='function')invalidateP2GContainerTypes();
   sample=false;currentMap='';data={mapDataList:[],mapLineList:[],mapAreaList:[]};taskConfigs=[];configMap='';
   $('mode').textContent='서버 연결 없음';$('map-title').textContent='서버 연결 없음';
   $('map-select').replaceChildren(new Option('서버 연결 없음',''));
   loaded('서버 연결 없음');
 }
-async function saveSettings(values) {config=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});if(typeof refreshLotharAuth==='function')refreshLotharAuth();}
+async function saveSettings(values) {config=await api('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});if(typeof invalidateP2GContainerTypes==='function')invalidateP2GContainerTypes();if(typeof refreshLotharAuth==='function')refreshLotharAuth();}
 async function demo() {
+  if(typeof invalidateP2GContainerTypes==='function')invalidateP2GContainerTypes();
   if(config.sampleEnabled===false){disconnected();return;}
   data=await api('/api/demo');sample=true;currentMap='';taskConfigs=[];configMap='';$('mode').textContent='샘플 모드';$('map-title').textContent='샘플 작업장';
   loaded('샘플 데이터입니다. 실제 작업장 정보는 서버 주소를 저장하고 연결하면 표시됩니다.');
@@ -320,18 +324,22 @@ function resetTask() {
   nextTaskSlot='pick';
   taskFinished=false;taskBlocked=false;
   $('task-pick').value='';$('task-drop').value='';$('task-id').value=newTaskId();
+  if(typeof resetWaypoints==='function')resetWaypoints();
+  if(typeof resetP2GContainerSelection==='function')resetP2GContainerSelection();
   if(typeof resetTargetSearch==='function')resetTargetSearch();
   $('task-result').textContent='';$('task-result').className='';
   updateTaskControls();
 }
 function clearTaskSlot(slot) {
   if(busy||taskSending||taskFinished||taskBlocked)return;
+  if(typeof clearActiveWaypoint==='function')clearActiveWaypoint();
   $(`task-${slot}`).value='';nextTaskSlot=slot;
   if(typeof resetTargetSearch==='function')resetTargetSearch(slot);
   $('task-result').textContent='';$('task-result').className='';
   updateTaskControls();
 }
 function assignWorkbench(names) {
+  if(typeof assignWaypoint==='function'&&assignWaypoint(names))return true;
   const pick=$('task-pick').value,drop=$('task-drop').value;
   if(pick&&names.includes(pick)){clearTaskSlot('pick');return true;}
   if(drop&&names.includes(drop)){clearTaskSlot('drop');return true;}
@@ -349,6 +357,7 @@ function assignWorkbench(names) {
 function closeTaskPanel() {
   if(taskSending)return;
   resetTask();$('task-panel').hidden=true;
+  if(typeof invalidateP2GContainerTypes==='function')invalidateP2GContainerTypes();
 }
 function updateTaskControls() {
   const pick=$('task-pick').value,drop=$('task-drop').value;
@@ -369,6 +378,7 @@ function updateTaskControls() {
     shape.classList.toggle('task-pick',names.includes(pick));shape.classList.toggle('task-drop',names.includes(drop));
   }
   if(typeof syncTargetSearches==='function')syncTargetSearches();
+  if(typeof updateWaypointControls==='function')updateWaypointControls();
 }
 function populateWorkbenches() {
   const stations=points.filter(p=>p.dataType===40);
@@ -393,6 +403,7 @@ async function loadTaskConfigs() {
   const previous=$('task-config').value;$('task-config').replaceChildren(new Option('작업 설정 선택',''));
   for(const item of taskConfigs) $('task-config').append(new Option(item.name,item.name));
   $('task-config').value=taskConfigs.some(c=>c.name===previous)?previous:taskConfigs.some(c=>c.name==='DEF')?'DEF':'';
+  if(typeof selectP2GPickConfig==='function')selectP2GPickConfig();
   if(!taskConfigs.length) throw Error('서버에 등록된 Task Configuration이 없습니다.');
   updateTaskControls();
 }
@@ -416,6 +427,7 @@ function chooseWorkbench(point) {
   $('task-panel').hidden=false;
   if(wasHidden) $('task-panel').scrollTop=0;
   $('task-map').textContent=sample?'샘플 작업장 · 전송 비활성':`지도: ${currentMap}`;
+  if(wasHidden&&typeof pToG==='function'&&pToG())loadP2GContainerTypes();
   updateTaskControls();
   if(sample||configMap!==currentMap||configHost!==JSON.stringify([config.host,config.port,config.scheme])) {
     $('task-config').replaceChildren(new Option('불러오는 중…',''));updateTaskControls();
@@ -454,15 +466,16 @@ $('task-form').addEventListener('submit',async e=>{
   e.preventDefault();
   if($('send-task').disabled||busy||taskSending) return;
   const payload={sample,mapName:currentMap,pick:$('task-pick').value,drop:$('task-drop').value,configId:$('task-config').value,taskId:$('task-id').value.trim(),mode:$('task-mode').value};
+  if(typeof waypointPayload==='function')Object.assign(payload,waypointPayload());
   if(!payload.taskId) { payload.taskId=newTaskId();$('task-id').value=payload.taskId; }
   taskSending=true;
   $('task-result').textContent='최신 화물·빈자리·잠금 상태를 확인한 뒤 작업을 전송합니다…';$('task-result').className='';
   // Freeze map changes and point edits until the upstream response is received.
   document.querySelectorAll('button, input, select').forEach(el=>el.disabled=true);
   try {
-    const response=await api('/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-    taskFinished=true;$('task-result').textContent=`작업 생성 요청이 수락되었습니다. ${response.targets[0]} → ${response.targets[1]} · Task ID: ${response.taskId}`;
-    $('task-result').className='success';status(`작업 전송 완료 · ${response.taskId}`);
+    const response=await api(payload.deliveryMode==='p2g'?'/api/tasks/p2g':'/api/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    taskFinished=true;$('task-result').textContent=`작업 생성 요청이 수락되었습니다. ${response.targets.join(' → ')} · Task ID: ${response.taskId}`;
+    $('task-result').className='success';status(`${response.routePending?response.message:'작업 전송 완료'} · ${response.taskId}`);
   } catch(error) {
     taskBlocked=!(error.submitted===false&&error.retryable===true);
     $('task-result').textContent=error.message+(error.submitted===false?'':' Task ID: '+payload.taskId);

@@ -49,6 +49,22 @@ async function main(){
   c.fetch=async()=>{throw Error('Connection lost');};
   await submit(event);
   assert.equal(c.taskBlocked,true,'Network failure after POST is uncertain; never offer automatic retry');
+  const template=fs.readFileSync('templates/index.html','utf8');
+  assert.equal(template.includes('data-test-variant'),false);
+  assert.equal(template.includes('p2g-test-buttons'),false);
+  {
+    reset();$('task-config').value='DEF-P2G-PICK';
+    c.waypointPayload=()=>({deliveryMode:'p2g',waypoints:['500100'],containerTypeId:7});
+    let sent;
+    c.fetch=async(url,options)=>{sent={url,body:JSON.parse(options.body)};return response(true,{taskId:'UI-1',targets:['a1','500100','a2']});};
+    await submit(event);
+    assert.equal(sent.url,'/api/tasks/p2g');
+    assert.equal(Object.hasOwn(sent.body,'testVariant'),false);
+    assert.equal(sent.body.configId,'DEF-P2G-PICK');
+    assert.deepEqual(sent.body.waypoints,['500100']);
+    assert.equal(sent.body.containerTypeId,7);
+    assert.equal($('task-panel').hidden,true);
+  }
   console.log('Delivery UI: clear rejection reasons, editable preflight failures, uncertain-result block and double-click protection passed.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

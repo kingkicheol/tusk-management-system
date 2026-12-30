@@ -29,6 +29,7 @@ function taskOverviewCard(task,section,parent) {
   taskOverviewText('span','task-summary-arrow','→',route);
   const drop=taskOverviewText('span','',task.drop||'—',route);drop.title=task.drop||'';
   taskOverviewText('div','task-summary-meta',[task.config,task.robotId?`로봇 ${task.robotId}`:''].filter(Boolean).join(' · '),card);
+  if(task.routeMessage)taskOverviewText('div','task-route-message',task.routeMessage,card);
   const stamp=section==='completed'?task.endTime:section==='running'?task.startTime:task.createTime;
   const labels={completed:'완료',running:'시작',next:'등록'};
   const detail=[];

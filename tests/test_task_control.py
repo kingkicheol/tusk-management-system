@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from task_control import TaskControl, CancelError, task_indicator, running_cancel_reason, pickup_phase
+from task_control import TaskControl, CancelError, task_indicator, pickup_phase
 from app import create_app
 from unittest.mock import patch
 
@@ -47,12 +47,13 @@ class TaskControlTests(unittest.TestCase):
             self.control.cancel('T1')
         self.assertEqual(len(self.sends()), 1)
 
-    def test_running_before_pickup_is_allowed_only_with_explicit_history(self):
+    def test_running_cancel_does_not_require_pickup_history(self):
         self.row['status'] = 'EXECUTING'
+        self.details = None
         self.control.cancel('T1')
         self.assertEqual(len(self.sends()), 1)
 
-    def test_real_lowercase_action_list_and_pickup_history_remain_blocked_after_drop(self):
+    def test_real_lowercase_pickup_history_remains_visible_and_does_not_block_cancel(self):
         self.row['status'] = 'EXECUTING'
         self.details = [dict(taskId='T1', actionList=['move', 'pick'], status='CREATED')]
         packet = self.control.decorate(dict(tasks=[dict(taskId='T1', robotId='R1', status='EXECUTING')], page=1))
@@ -61,24 +62,24 @@ class TaskControlTests(unittest.TestCase):
         for state, phase in [('EXECUTING', 'picking'), ('COMPLETED', 'picked')]:
             self.details[0]['status'] = state
             self.assertEqual(pickup_phase(self.details, 'T1'), phase)
-            with self.assertRaises(CancelError):
-                self.control.cancel('T1')
-        self.assertEqual(self.sends(), [])
+            self.assertEqual(self.control.reason(dict(taskId='T1', status='EXECUTING'), self.cfg), '')
+        self.control.cancel('T1')
+        self.assertEqual(len(self.sends()), 1)
         self.assertEqual(pickup_phase([dict(taskId='OTHER', actionList=['pick'], status='CREATED')], 'T1'), 'unknown')
 
-    def test_loaded_and_unknown_pickup_status_are_visible_and_not_cancellable(self):
+    def test_loaded_and_unknown_pickup_status_are_visible_and_cancellable(self):
         task = dict(taskId='T1', robotId='R1', status='EXECUTING')
         self.details = [dict(actionList=['CUSTOM'], status='CREATED')]
         row = self.control.decorate(dict(tasks=[task], page=1))['tasks'][0]
         self.assertEqual(row['pickupLabel'], '확인 불가')
-        self.assertFalse(row['canCancel'])
+        self.assertTrue(row['canCancel'])
         self.robot['load'] = True
         row = self.control.decorate(dict(tasks=[task], page=1))['tasks'][0]
         self.assertEqual(row['pickupLabel'], '적재 중')
-        self.assertFalse(row['canCancel'])
+        self.assertTrue(row['canCancel'])
 
-    def test_loaded_pick_started_finished_unknown_and_offline_are_blocked(self):
-        task = dict(taskId='T1', robotId='R1')
+    def test_loaded_pick_started_finished_unknown_and_offline_are_not_local_blocks(self):
+        task = dict(taskId='T1', robotId='R1', status='EXECUTING')
         for robot, details in [
             ({**self.robot, 'load': True}, self.details),
             ({**self.robot, 'load': None}, self.details),
@@ -90,17 +91,17 @@ class TaskControlTests(unittest.TestCase):
             (self.robot, []),
         ]:
             with self.subTest(robot=robot, details=details):
-                self.assertTrue(running_cancel_reason(task, [robot], details))
+                self.assertEqual(self.control.reason(task, self.cfg, [robot], details), '')
 
-    def test_failed_pick_history_and_terminal_tasks_never_send(self):
-        for status in ('COMPLETED', 'CANCELED', 'UNKNOWN', 'EXECUTING'):
+    def test_terminal_and_unknown_tasks_never_send(self):
+        for status in ('COMPLETED', 'CANCELED', 'UNKNOWN'):
             self.row['status'] = status
             self.details = None
             with self.assertRaises(CancelError):
                 self.control.cancel('T1')
         self.assertEqual(self.sends(), [])
 
-    def test_created_to_loaded_execution_transition_is_rechecked(self):
+    def test_created_to_loaded_execution_transition_is_still_cancellable(self):
         calls = 0
         original = self.query
         def query(path, body, cfg):
@@ -112,9 +113,8 @@ class TaskControlTests(unittest.TestCase):
                     self.robot['load'] = True
             return original(path, body, cfg)
         self.rpc.side_effect = query
-        with self.assertRaises(CancelError):
-            self.control.cancel('T1')
-        self.assertEqual(self.sends(), [])
+        self.control.cancel('T1')
+        self.assertEqual(len(self.sends()), 1)
 
     def test_uncertain_send_stays_blocked_after_service_restart(self):
         original = self.query

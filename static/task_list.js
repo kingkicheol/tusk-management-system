@@ -30,13 +30,14 @@ function renderTaskList(tasks) {
       return `${date.getFullYear()}.${pad(date.getMonth()+1)}.${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
     };
     for(const text of [`${task.pick||'—'} → ${task.drop||'—'}`,task.config||'—',task.robotId||'—',task.pickupLabel||'—',time(task.createTime),time(task.startTime),time(task.endTime)])taskOverviewText('td','',text,row);
+    if(task.routeMessage){const route=row.children[1];taskOverviewText('div','task-route-message',task.routeMessage,route);if(task.routeTargets)route.title=task.routeTargets.join(' → ');}
     const actions=document.createElement('td');row.append(actions);
     const button=taskOverviewText('button','task-list-cancel','취소',actions);button.type='button';
     button.title=sample?'샘플에서는 취소할 수 없습니다.':task.cancelReason||'태스크 취소';
     button.disabled=sample||task.canCancel!==true;
     button.onclick=()=>cancelListedTask(task);taskListCancelButtons.push({button,task});
     const edit=taskOverviewText('button','task-list-edit','수정',actions);edit.type='button';
-    edit.disabled=sample||task.canEdit!==true;edit.title=edit.disabled?'진행 중·대기 중인 태스크만 수정할 수 있습니다.':'목적지·우선순위 수정';
+    edit.disabled=sample||task.canEdit!==true;edit.title=task.routeManaged?'P to G 자동 경유 태스크는 취소 후 새로 생성하세요.':edit.disabled?'진행 중·대기 중인 태스크만 수정할 수 있습니다.':'목적지·우선순위 수정';
     edit.onclick=()=>openTaskEdit(task);taskListEditButtons.push({button:edit,task});
   }
 }

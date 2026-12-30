@@ -7,7 +7,7 @@ class TargetSearch {
     source.parentNode.insertBefore(this.shell,source);
     if(this.select) {
       this.input=document.createElement('input');this.input.type='text';this.input.id=source.id+'-search';
-      this.input.setAttribute('aria-label',source.id==='task-pick'?'Pick 대상 검색':'Drop 대상 검색');
+      this.input.setAttribute('aria-label',source.id==='task-pick'?'Pick 대상 검색':source.id==='task-drop'?'Drop 대상 검색':'경유지 검색');
       this.shell.append(this.input);source.hidden=true;source.tabIndex=-1;
       const label=source.closest('label');if(label)label.htmlFor=this.input.id;
     } else {this.input=source;this.shell.append(source);}
@@ -27,9 +27,11 @@ class TargetSearch {
     });
     this.input.addEventListener('keydown',event=>this.keydown(event));
     this.input.addEventListener('blur',()=>{if(!this.opened)return;this.close(true,false);});
-    document.addEventListener('pointerdown',event=>{if(!this.shell.contains(event.target)&&!this.popup.contains(event.target))this.close(true,false);});
-    document.addEventListener('scroll',()=>{if(this.opened)this.position();},true);
-    window.addEventListener('resize',()=>{if(this.opened)this.position();});
+    this.bindings=[];
+    const listen=(target,name,fn,options)=>{target.addEventListener(name,fn,options);this.bindings.push([target,name,fn,options]);};
+    listen(document,'pointerdown',event=>{if(!this.shell.contains(event.target)&&!this.popup.contains(event.target))this.close(true,false);});
+    listen(document,'scroll',()=>{if(this.opened)this.position();},true);
+    listen(window,'resize',()=>{if(this.opened)this.position();});
     this.sync();
   }
   rows() {
@@ -37,6 +39,7 @@ class TargetSearch {
     const seen=new Set();
     return values.filter(row=>{const key=row.group+'|'+row.value;if(seen.has(key))return false;seen.add(key);return true;});
   }
+  destroy(){this.close(false);for(const [target,name,fn,options] of this.bindings)target.removeEventListener?.(name,fn,options);this.popup.remove();}
   setItems(items){this.items=Array.isArray(items)?items:[];if(this.opened)this.render(true);}
   sync() {
     this.input.disabled=this.source.disabled;this.toggle.disabled=this.source.disabled;

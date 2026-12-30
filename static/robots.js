@@ -84,7 +84,9 @@ function robotTarget(model) {
   if(typeof name!=='string'||!name) {
     const task=targetTasks[r.taskId];
     if(targetError||Date.now()-targetStamp>6000||!task||(task.robotId&&task.robotId!==r.id))return null;
-    if(!task.pick||!task.drop||task.pick===task.drop) {
+    if(task.routeManaged) {
+      name=task.currentTarget;
+    } else if(!task.pick||!task.drop||task.pick===task.drop) {
       name=task.drop||task.pick;
     } else {
       if(typeof r.load!=='boolean')return null;

@@ -47,29 +47,6 @@ def pickup_phase(details, task_id=None):
     return 'before'
 
 
-def running_cancel_reason(task, robots, details):
-    matches = [r for r in robots if isinstance(r, dict) and str(r.get('id')) == task.get('robotId') and str(r.get('taskId')) == task['taskId']]
-    if len(matches) != 1:
-        return '실행 로봇과 작업의 연결 상태를 확인할 수 없습니다.'
-    robot = matches[0]
-    if robot.get('offline') is not False:
-        return '로봇 연결 상태를 확인할 수 없습니다.'
-    if robot.get('load') is True:
-        return '이미 픽업하여 화물을 적재 중인 태스크는 취소할 수 없습니다.'
-    if robot.get('load') is not False:
-        return '로봇 화물 상태를 확인할 수 없습니다.'
-    if type(robot.get('agvStat')) is not int or robot['agvStat'] not in (0, 1, 2, 3, 4, 5, 6):
-        return '픽업·드롭 동작 중이거나 이동 단계임을 확인할 수 없습니다.'
-    if not isinstance(details, list) or not details or any(not isinstance(d, dict) for d in details):
-        return '픽업 진행 이력을 확인할 수 없습니다.'
-    phase = pickup_phase(details, task['taskId'])
-    if phase == 'unknown':
-        return '픽업 전임을 확인할 수 없어 취소할 수 없습니다.'
-    if phase != 'before':
-        return '픽업을 시작했거나 완료한 태스크는 취소할 수 없습니다.'
-    return ''
-
-
 class CancelError(ValueError):
     def __init__(self, message, submitted=False):
         super().__init__(message)
@@ -102,22 +79,9 @@ class TaskControl:
         state = self.state(cfg, task['taskId'])
         if state in ('pending', 'uncertain', 'accepted'):
             return '이미 취소 요청을 보냈습니다. Lothar에서 결과를 확인해 주세요.'
-        if task['status'] == 'CREATED':
-            return ''
-        try:
-            robots = self.rpc('/rpc/robot/status', {}, cfg) if robots is None else robots
-            if not isinstance(robots, list):
-                raise ValueError('invalid robot list')
-            # Check load first so the disabled reason remains useful even without
-            # permission to read the detailed task history.
-            preliminary = running_cancel_reason(task, robots, [])
-            if preliminary != '픽업 진행 이력을 확인할 수 없습니다.':
-                return preliminary
-            if details is None:
-                details = self.rpc('/task/taskLothar/getTaskDetail', {'taskId': task['taskId']}, cfg)
-            return running_cancel_reason(task, robots, details)
-        except Exception:
-            return '픽업 진행 이력을 조회하지 못해 취소할 수 없습니다.'
+        # Lothar decides whether the current robot operation can be cancelled.
+        # Pickup/load information remains visible, but no longer disables cancel.
+        return ''
 
     def decorate(self, packet):
         cfg = self.settings()
@@ -180,8 +144,7 @@ class TaskControl:
                 reason = self.reason(task, cfg)
                 if reason:
                     raise CancelError(reason)
-                # Re-read after preflight so a CREATED -> EXECUTING transition is
-                # checked under the executing task's stricter pickup conditions.
+                # Re-read so completion/cancellation during preflight never sends.
                 task = self.current(ident, cfg)
                 reason = self.reason(task, cfg)
                 if reason:

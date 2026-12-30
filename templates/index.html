@@ -85,12 +85,19 @@
     <input id="task-mode" type="hidden" value="single">
     <input id="task-id" type="hidden">
     <div class="task-card task-targets">
-      <div class="task-targets-toolbar"><button id="reset-task" class="reset-targets" type="button" aria-label="Pick·Drop 선택 초기화" title="선택 초기화"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-2.3 6.1M20 4v7h-7"/></svg></button></div>
+      <div class="task-targets-toolbar"><select id="delivery-mode" aria-label="작업 방식"><option value="default">Default</option><option value="p2g">P to G</option></select><button id="reset-task" class="reset-targets" type="button" aria-label="Pick·경유지·Drop 선택 초기화" title="선택 초기화"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11a8 8 0 1 0-2.3 6.1M20 4v7h-7"/></svg></button></div>
       <div class="target-row"><span class="step">1</span><span class="pick-arrow">↥</span><label for="task-pick">Pick<span class="target-control"><select id="task-pick" required><option value="">대상 선택</option></select><button id="clear-task-pick" type="button" class="clear-target" aria-label="Pick 선택 취소" title="Pick 선택 취소" disabled>×</button></span></label></div>
-      <div class="target-row"><span class="step">2</span><span class="drop-arrow">↧</span><label for="task-drop">Drop<span class="target-control"><select id="task-drop" required><option value="">대상 선택</option></select><button id="clear-task-drop" type="button" class="clear-target" aria-label="Drop 선택 취소" title="Drop 선택 취소" disabled>×</button></span></label></div>
+      <div id="waypoint-rows"></div>
+      <div class="waypoint-add-row" id="waypoint-add-row" hidden><button id="add-waypoint" type="button" aria-label="경유지 추가" title="경유지 추가">+</button></div>
+      <div class="target-row" id="drop-target-row"><span class="step" id="drop-step">2</span><span class="drop-arrow">↧</span><label for="task-drop">Drop<span class="target-control"><select id="task-drop" required><option value="">대상 선택</option></select><button id="clear-task-drop" type="button" class="clear-target" aria-label="Drop 선택 취소" title="Drop 선택 취소" disabled>×</button></span></label></div>
     </div>
     <div class="task-card"><h3>Configuration</h3>
-      <label>Task Configuration<select id="task-config" required><option value="">불러오는 중…</option></select></label>
+      <div id="p2g-container-field" hidden>
+        <label for="task-container-type">컨테이너 타입<select id="task-container-type" disabled><option value="">타입 선택</option></select></label>
+        <p id="container-type-result" class="error" role="status" aria-live="polite" hidden></p>
+        <button id="retry-container-types" type="button" hidden>타입 목록 다시 불러오기</button>
+      </div>
+      <label><span id="task-config-label">Task Configuration</span><select id="task-config" required><option value="">불러오는 중…</option></select></label>
     </div>
     <div id="task-result" role="status" aria-live="polite"></div>
     <div class="task-actions"><button id="send-task" class="primary" type="submit">보내기</button></div>
@@ -127,6 +134,7 @@
 <script src="/static/task_list.js"></script>
 <script src="/static/task_edit.js"></script>
 <script src="/static/target_search.js"></script>
+<script src="/static/waypoints.js"></script>
 <script src="/static/modal_dismiss.js"></script>
 <script src="/static/system_update.js"></script>
 <script src="/static/robot_move.js"></script>

@@ -28,6 +28,9 @@ from task_edit import TaskEdit, EditError
 from robot_move import RobotMove, MoveError
 from lothar_auth import LotharAuth, AuthError, lothar_web_url
 from update_client import UpdateClient, UpdateClientError, MAX_UPLOAD, ACTIVE_PHASES
+from waypoint_flow import WaypointFlow, RouteError, prepare_route
+from container_types import container_types
+from p2g_config import validate_append_config
 
 ROOT = Path(__file__).resolve().parent
 API_SCHEME = "http"
@@ -126,7 +129,7 @@ def create_app(data_dir=None):
         if ":" in host:
             host = f"[{host}]"
         url = f'{cfg["scheme"]}://{host}:{cfg["port"]}{path}'
-        private_api = path.startswith(('/task/taskLothar/', '/tkmap/mapStorage/')) or path == '/monitor/client/move'
+        private_api = path.startswith(('/task/taskLothar/', '/tkmap/mapStorage/')) or path == '/monitor/client/move' or path.startswith('/task/taskLego/getTaskLegoDetail?')
         if private_api:
             url = lothar_web_url(cfg, path)
         headers = {"Accept": "application/json"}
@@ -194,6 +197,13 @@ def create_app(data_dir=None):
     task_control = TaskControl(settings, rpc, task_db, LotharRejected)
     task_edit = TaskEdit(settings, rpc, task_db, LotharRejected)
     robot_move = RobotMove(settings, rpc, task_db, LotharRejected)
+    waypoint_flow = WaypointFlow(settings, rpc, task_db, lambda: update_client.status().get('phase') not in ACTIVE_PHASES, rejected_type=LotharRejected)
+    app.extensions['waypoint_flow'] = waypoint_flow
+
+    @app.before_request
+    def resume_waypoint_flow():
+        if not app.testing:
+            waypoint_flow.start()
 
     def clear_auth_caches():
         with task_overview.lock:
@@ -247,7 +257,9 @@ def create_app(data_dir=None):
 
     @app.get('/api/task-overview')
     def task_status_overview():
-        return jsonify(task_overview.read())
+        packet = task_overview.read()
+        waypoint_flow.decorate({'tasks': packet['running']})
+        return jsonify(packet)
 
     @app.get('/api/task-list')
     def task_list():
@@ -255,7 +267,7 @@ def create_app(data_dir=None):
             page = int(request.args.get('page', '1'))
         except ValueError:
             raise ValueError('페이지가 올바르지 않습니다.')
-        return jsonify(task_control.decorate(task_overview.list_page(None, page)))
+        return jsonify(waypoint_flow.decorate(task_control.decorate(task_overview.list_page(None, page))))
 
     @app.post('/api/task-cancel')
     def cancel_task():
@@ -264,7 +276,7 @@ def create_app(data_dir=None):
         if not isinstance(ident, str) or not ident.strip() or len(ident) > 200:
             return jsonify(error='태스크 ID가 올바르지 않습니다.', submitted=False), 400
         try:
-            result = task_control.cancel(ident)
+            result = waypoint_flow.cancel_guard(ident, lambda: task_control.cancel(ident))
         except CancelError as exc:
             return jsonify(error=str(exc), submitted=exc.submitted), 409
         with task_overview.lock:
@@ -284,6 +296,9 @@ def create_app(data_dir=None):
         ident = body.get('taskId') if isinstance(body, dict) else request.args.get('taskId')
         if isinstance(ident, str) and task_control.state(settings(), ident) in ('pending', 'uncertain', 'accepted'):
             return jsonify(error='취소 요청한 태스크는 수정할 수 없습니다. Lothar에서 상태를 확인하세요.', submitted=False, retryable=False), 409
+        managed = waypoint_flow.row(ident) if isinstance(ident, str) else None
+        if managed and managed['state'] != 'done':
+            return jsonify(error='P to G 자동 경유 태스크는 목적지를 수정할 수 없습니다. 취소 후 새로 생성하세요.', submitted=False, retryable=False), 409
         try:
             if request.method == 'GET':
                 return jsonify(task_edit.editor(ident))
@@ -308,7 +323,7 @@ def create_app(data_dir=None):
         snapshot = robot_feed.read()
         if snapshot['error'] or time.time()*1000-snapshot['receivedAt']>3500:
             return jsonify(tasks={}, receivedAt=0, error='로봇 위치 수신 대기 중')
-        return jsonify(task_targets.read(snapshot['robots']))
+        return jsonify(waypoint_flow.targets(task_targets.read(snapshot['robots'])))
 
     @app.get("/api/storage")
     def storage_status():
@@ -432,7 +447,20 @@ def create_app(data_dir=None):
             raise ValueError("작업 설정 목록의 응답 형식을 확인하세요.")
         return jsonify(data)
 
+    @app.get('/api/container-types')
+    def get_container_types():
+        return jsonify(container_types(rpc, settings()))
+
+    @app.get('/api/p2g-config')
+    def p2g_configuration():
+        name = request.args.get('name', '').strip()
+        if not name or len(name) > 200:
+            raise ValueError('확인할 Pick Configuration을 선택하세요.')
+        cfg = settings()
+        return jsonify(validate_append_config(rpc, cfg, name, paired=request.args.get('paired') == '1'))
+
     @app.post("/api/tasks")
+    @app.post("/api/tasks/p2g")
     def create_task():
         # Browser JSON requests must originate from this viewer.
         origin = request.headers.get("Origin")
@@ -448,12 +476,25 @@ def create_app(data_dir=None):
             return value.strip()
         name, pick, drop = field("mapName"), field("pick"), field("drop")
         task_id, config_id = field("taskId"), field("configId")
+        delivery_mode = body.get('deliveryMode', 'default')
+        if 'testVariant' in body:
+            raise ValueError('임시 전송 방식은 제거되었습니다. 페이지를 새로 고침하고 보내기를 사용하세요.')
+        if request.path.endswith('/p2g') and delivery_mode != 'p2g':
+            raise ValueError('P to G 요청 형식이 올바르지 않습니다.')
+        waypoints = body.get('waypoints', [])
+        if delivery_mode not in ('default', 'p2g') or not isinstance(waypoints, list) or len(waypoints) > 20 or any(not isinstance(w, str) or not w.strip() or len(w) > 200 for w in waypoints):
+            raise ValueError('작업 방식과 경유지를 확인하세요. 경유지는 최대 20곳입니다.')
+        waypoints = [w.strip() for w in waypoints]
+        if delivery_mode == 'default' and waypoints:
+            raise ValueError('경유지를 사용하려면 P to G를 선택하세요.')
         if pick == drop:
             raise ValueError("Pick과 Drop은 서로 다른 대상을 선택하세요.")
         if body.get("mode") != "single":
             raise ValueError("현재는 Single time 모드만 지원합니다.")
         cfg = settings()  # Keep the same upstream server throughout validation and dispatch.
         payload = {"taskId": task_id, "targets": [pick, drop], "configId": config_id}
+        if delivery_mode == 'p2g':
+            payload.update(targets=[pick, *waypoints, drop], deliveryMode='p2g', containerTypeId=body.get('containerTypeId'))
         fingerprint = json.dumps({"host": cfg['host'], "port": cfg['port'], "scheme": cfg['scheme'], "mapName": name, **payload}, sort_keys=True)
         with database() as db:
             prior = db.execute('SELECT payload,state,response FROM submissions WHERE task_id=?', (task_id,)).fetchone()
@@ -478,6 +519,17 @@ def create_app(data_dir=None):
             if not isinstance(configs, list) or config_id not in {x.get('name') for x in configs if isinstance(x, dict)}:
                 raise ValueError("서버에 등록된 Task Configuration을 선택하세요.")
             validate_delivery(map_data, name, pick, drop, areas, rpc, cfg)
+            plan = None
+            if delivery_mode == 'p2g':
+                type_id = body.get('containerTypeId')
+                if not isinstance(type_id, int) or isinstance(type_id, bool) or not 0 <= type_id <= 2147483647:
+                    raise ValueError('컨테이너 타입을 선택하세요.')
+                if type_id not in {t['containerTypeId'] for t in container_types(rpc, cfg)}:
+                    raise ValueError('선택한 컨테이너 타입이 서버에 없습니다. 목록을 다시 불러와 선택하세요.')
+                if not lothar_auth.status(verify=True)['loggedIn']:
+                    raise ValueError('P to G의 도착 대기 상태를 확인하려면 Lothar에 로그인하세요.')
+                initial, plan = prepare_route(pick, drop, waypoints, map_data, configs, config_id, areas, rpc, cfg, name, container_type_id=type_id)
+                payload = {'taskId': task_id, **initial}
         except (ValueError, URLError, TimeoutError, OSError) as exc:
             return jsonify(error=f"작업을 전송하지 않았습니다: {exc}", submitted=False, retryable=True), 400 if isinstance(exc, ValueError) else 502
         try:
@@ -485,7 +537,7 @@ def create_app(data_dir=None):
                 db.execute('BEGIN IMMEDIATE')
                 operation = json.loads(fingerprint)
                 operation.pop('taskId')
-                for (active_payload,) in db.execute("SELECT payload FROM submissions WHERE state IN ('sending','unknown')"):
+                for (active_payload,) in db.execute("SELECT payload FROM submissions WHERE state IN ('sending','unknown') OR task_id IN (SELECT task_id FROM waypoint_routes WHERE state IN ('preparing','appending'))"):
                     active = json.loads(active_payload)
                     active_id = active.pop('taskId', None)
                     if active == operation:
@@ -495,17 +547,27 @@ def create_app(data_dir=None):
             return jsonify(error="이미 전송 중이거나 처리된 Task ID입니다.", submitted=False, retryable=False), 409
         try:
             rpc("/rpc/task/create", payload, cfg)
+            if plan:
+                waypoint_flow.enqueue(task_id, cfg, plan)
+        except RouteError as exc:
+            with database() as db:
+                db.execute('UPDATE submissions SET state=? WHERE task_id=?', ('unknown', task_id))
+            return jsonify(error=str(exc), taskId=task_id, submitted=True, retryable=False, taskCreated=True, failureStage=exc.stage, appendSubmitted=exc.append_sent, appendOutcome=exc.outcome), 502
         except LotharRejected as exc:
             with database() as db:
                 db.execute('UPDATE submissions SET state=? WHERE task_id=?', ('rejected', task_id))
-            return jsonify(error=f"Lothar가 작업 요청을 거부했습니다: {exc}", taskId=task_id, submitted=True, retryable=False), 400
+            return jsonify(error=f"{'[작업 생성 거부] ' if plan else ''}Lothar가 작업 요청을 거부했습니다: {exc}", taskId=task_id, submitted=True, retryable=False, failureStage='create_rejected', taskCreated=False, appendSubmitted=False), 400
         except (ValueError, URLError, TimeoutError, OSError) as exc:
             with database() as db:
                 db.execute('UPDATE submissions SET state=? WHERE task_id=?', ('unknown', task_id))
-            return jsonify(error=f"작업 전송 결과를 확인하지 못했습니다: {exc}. Task ID {task_id}를 Lothar에서 조회한 뒤 다음 작업을 진행하세요. 자동 재전송하지 않았습니다.", taskId=task_id, submitted=True, retryable=False), 502
-        result = {"ok": True, "taskId": task_id, "targets": [pick, drop], "configId": config_id}
+            return jsonify(error=f"{'[작업 생성 결과 미확인] ' if plan else ''}작업 전송 결과를 확인하지 못했습니다: {exc}. Task ID {task_id}를 Lothar에서 조회한 뒤 다음 작업을 진행하세요. 자동 재전송하지 않았습니다.", taskId=task_id, submitted=True, retryable=False, failureStage='create_uncertain', taskCreated=None, appendSubmitted=False), 502
+        result = {"ok": True, "taskId": task_id, "targets": [p['target'] for p in plan] if plan else [pick, drop], "configId": config_id}
+        if plan:
+            result.update(routePending=True, containerTypeId=type_id, message='Pick 작업 생성 완료 · Pick 완료와 Append Task Hook 대기를 확인한 뒤 경유지·Drop을 추가합니다.')
         with database() as db:
             db.execute('UPDATE submissions SET state=?,response=? WHERE task_id=?', ('success', json.dumps(result), task_id))
+        if plan and not app.testing:
+            waypoint_flow.start()
         return jsonify(result)
 
     @app.get("/api/map")
