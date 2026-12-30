@@ -488,6 +488,7 @@ $('task-form').addEventListener('submit',async e=>{
 async function initializeWorkspace() {
   config=await api('/api/settings');
   for(const k of ['host','resolution','originX','originY','rotation'])$(k).value=config[k];
+  $('server-form').hidden=config.hostManaged===true;
   sample=!config.host&&config.sampleEnabled!==false;
   if(typeof resetTaskOverview==='function')resetTaskOverview();
   await loadBackground();

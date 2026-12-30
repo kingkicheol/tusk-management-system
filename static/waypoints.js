@@ -46,7 +46,6 @@ function waypointChoices() {
   const result=[];
   for(const p of points) {
     if(p.dataType===40)for(const name of stationNames(p))result.push({value:name,group:'Workbench'});
-    else if([1,50].includes(p.dataType))result.push({value:p.dataCode,group:'Point'});
   }
   const seen=new Set();
   return result.filter(r=>{if(seen.has(r.value))return false;seen.add(r.value);return true;});
@@ -113,15 +112,17 @@ function assignWaypoint(names) {
   const entry=waypointRows.find(r=>r.key===activeWaypoint);
   if(!entry||names.length!==1)return false;
   if(!waypointChoices().some(c=>c.value===names[0])) {
-    $('task-result').textContent='경유지는 워크벤치 또는 일반·경유 포인트로 선택하세요.';
+    $('task-result').textContent='P to G 경유지는 워크벤치만 선택할 수 있습니다.';
     $('task-result').className='error';return true;
   }
   entry.select.value=entry.select.value===names[0]?'':names[0];entry.picker.reset();
   activeWaypoint=entry.select.value?null:entry.key;updateTaskControls();return true;
 }
 function chooseWaypointPoint(point) {
-  if(!pToG()||activeWaypoint===null||!['1','50'].includes(String(point.dataType)))return false;
-  return assignWaypoint([String(point.dataCode)]);
+  // Consume point clicks while Deliver is open, preserving the active waypoint
+  // and its selection. Normal point details/right-click moves remain available
+  // outside this P2G selection context.
+  return pToG()&&!$('task-panel').hidden&&['1','50'].includes(String(point.dataType));
 }
 function clearActiveWaypoint(){activeWaypoint=null;}
 for(const slot of ['pick','drop'])targetSearches.get(slot).input.addEventListener('focus',()=>{activeWaypoint=null;nextTaskSlot=slot;});

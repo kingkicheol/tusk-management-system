@@ -10,6 +10,9 @@ services:
     environment:
       LOTHAR_API_TOKEN: "${LOTHAR_API_TOKEN:-}"
       LOTHAR_WEB_PORT: "${LOTHAR_WEB_PORT:-5555}"
+      LOTHAR_LOGIN_HOST: "${LOTHAR_LOGIN_HOST:-}"
+      LOTHAR_USERNAME: "${LOTHAR_USERNAME:-}"
+      LOTHAR_PASSWORD: "${LOTHAR_PASSWORD:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

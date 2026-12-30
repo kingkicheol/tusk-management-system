@@ -419,8 +419,8 @@ def prepare_route(pick, drop, waypoints, map_data, configs, config_id, areas, rp
     benches = {s['name'] for p in map_data['mapDataList'] if isinstance(p, dict) and str(p.get('dataType')) == '40' and isinstance(p.get('storageList'), list)
                for s in p['storageList'] if isinstance(s, dict) and isinstance(s.get('name'), str)}
     point_ids = {str(p['dataCode']) for p in map_data['mapDataList'] if isinstance(p, dict) and str(p.get('dataType')) in ('1', '50') and p.get('dataCode') is not None}
-    if any(w not in benches | point_ids or w in areas or (w in benches and w in point_ids) for w in waypoints):
-        raise ValueError('경유지는 현재 지도의 워크벤치 또는 일반·경유 포인트로 선택하세요. Area·중복 이름은 사용할 수 없습니다.')
+    if any(w not in benches or w in areas or w in point_ids for w in waypoints):
+        raise ValueError('P to G 경유지는 현재 지도의 워크벤치만 선택할 수 있습니다. Common Point·일반/경유 포인트·Area는 사용할 수 없습니다.')
     first_config = 'DEF-P2G-PICK'
     if config_id != first_config:
         raise ValueError('P to G는 DEF-P2G-PICK 설정을 사용합니다. 창을 다시 열어 주세요.')

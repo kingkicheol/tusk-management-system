@@ -51,6 +51,18 @@ def workstation_names(point):
     return list(dict.fromkeys(s['name'] for s in storages if isinstance(s, dict) and isinstance(s.get('name'), str) and s['name'].strip()))
 
 
+def validated_host(value):
+    host = str(value).strip()
+    if host:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            import re
+            if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host):
+                raise ValueError("호스트에는 IP 또는 도메인만 입력하세요. HTTP와 7777 포트는 고정입니다.")
+    return host
+
+
 def create_app(data_dir=None):
     app = Flask(__name__)
     app.config['TEMPLATES_AUTO_RELOAD'] = True
@@ -72,11 +84,20 @@ def create_app(data_dir=None):
         db.execute('CREATE TABLE IF NOT EXISTS submissions (task_id TEXT PRIMARY KEY, payload TEXT NOT NULL, state TEXT NOT NULL, response TEXT)')
 
     def settings():
-        return DEFAULTS | (json.loads(config_file.read_text(encoding="utf-8")) if config_file.exists() else {}) | {"scheme": API_SCHEME, "port": API_PORT, "sampleEnabled": app.config['SAMPLE_ENABLED']}
+        cfg = DEFAULTS | (json.loads(config_file.read_text(encoding="utf-8")) if config_file.exists() else {})
+        managed_host = os.environ.get('LOTHAR_LOGIN_HOST', '').strip()
+        if managed_host:
+            cfg['host'] = validated_host(managed_host)
+        return cfg | {"scheme": API_SCHEME, "port": API_PORT, "sampleEnabled": app.config['SAMPLE_ENABLED'], "hostManaged": bool(managed_host)}
 
     def save(cfg):
         temp = config_file.with_suffix(".tmp")
-        temp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        persisted = {k: v for k, v in cfg.items() if k != 'hostManaged'}
+        if cfg.get('hostManaged'):
+            # Environment selection must not overwrite the user's saved fallback.
+            old = json.loads(config_file.read_text(encoding='utf-8')) if config_file.exists() else {}
+            persisted['host'] = old.get('host', DEFAULTS['host'])
+        temp.write_text(json.dumps(persisted, ensure_ascii=False, indent=2), encoding="utf-8")
         temp.replace(config_file)
 
     lothar_auth = LotharAuth(settings)
@@ -133,6 +154,7 @@ def create_app(data_dir=None):
         if private_api:
             url = lothar_web_url(cfg, path)
         headers = {"Accept": "application/json"}
+        lothar_auth.ensure_login(cfg)
         token = lothar_auth.token(cfg)
         cookies = lothar_auth.cookies(cfg) if private_api else None
         if token:
@@ -187,7 +209,7 @@ def create_app(data_dir=None):
 
     @app.get("/")
     def index():
-        return render_template("index.html",sample_enabled=app.config['SAMPLE_ENABLED'])
+        return render_template("index.html",sample_enabled=app.config['SAMPLE_ENABLED'],server_host_managed=settings()['hostManaged'])
 
     robot_feed = RobotFeed(settings, rpc, token_provider=lothar_auth.token)
     storage_feed = StorageFeed(settings, rpc)
@@ -410,16 +432,10 @@ def create_app(data_dir=None):
             payload = request.get_json(silent=True)
             if not isinstance(payload, dict):
                 raise ValueError("JSON 설정이 필요합니다.")
+            if cfg['hostManaged'] and 'host' in payload and str(payload['host']).strip() != cfg['host']:
+                raise ValueError('서버 주소는 .env의 LOTHAR_LOGIN_HOST에서 관리합니다.')
             cfg.update({k: v for k, v in payload.items() if k in DEFAULTS and k not in ("port", "scheme", "baseOriginX", "baseOriginY")})
-            host = str(cfg["host"]).strip()
-            if host:
-                try:
-                    ipaddress.ip_address(host)
-                except ValueError:
-                    import re
-                    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", host):
-                        raise ValueError("호스트에는 IP 또는 도메인만 입력하세요. HTTP와 7777 포트는 고정입니다.")
-            cfg["host"] = host
+            cfg["host"] = validated_host(cfg['host'])
             try:
                 for key in ("timeout", "resolution", "originX", "originY", "rotation"):
                     cfg[key] = float(cfg[key])

@@ -13,8 +13,13 @@ function renderLotharAuth(packet) {
   $('lothar-logout').hidden=!packet.configured;
   $('lothar-auth-user').hidden=!packet.loggedIn;
   $('lothar-auth-user').textContent=packet.loggedIn?`${packet.username||'Lothar 계정'} · ${packet.host}`:'';
+  $('lothar-auth-note').textContent=packet.autoLogin
+    ?(packet.autoLoginPaused?'자동 로그인 일시 중지 · 다시 로그인하거나 TMS를 재시작하면 재개됩니다.':'서버 환경변수로 자동 로그인 · 인증 만료 시 다시 로그인합니다.')
+    :'이 TMS 서버에서 공유하는 로그인입니다. 화면에서 입력한 비밀번호는 저장하지 않습니다.';
   if(packet.loggedIn)clearLotharPassword();
-  if(packet.expired&&!lotharAuthBusy){$('lothar-auth-message').textContent='로그인이 만료되었습니다. 다시 로그인하세요.';$('lothar-auth-message').className='error';}
+  if(!lotharAuthBusy&&packet.autoLoginError){$('lothar-auth-message').textContent=packet.autoLoginError;$('lothar-auth-message').className='error';}
+  else if(packet.expired&&!lotharAuthBusy&&!packet.autoLogin){$('lothar-auth-message').textContent='로그인이 만료되었습니다. 다시 로그인하세요.';$('lothar-auth-message').className='error';}
+  else if(packet.loggedIn&&$('lothar-auth-message').textContent.startsWith('자동 로그인에 실패')){$('lothar-auth-message').textContent='';$('lothar-auth-message').className='';}
   updateLotharAuthControls();
   if(typeof updateStockMenu==='function')updateStockMenu();
 }

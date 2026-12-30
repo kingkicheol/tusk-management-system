@@ -20,7 +20,7 @@ class DeliveryTests(unittest.TestCase):
         self.client.post('/api/settings', json={'host': 'example.local'})
         self.body = dict(sample=False, mapName='M', pick='a1', drop='a2', configId='DEF', mode='single', taskId='DELIVERY-1',containerTypeId=7)
         self.storages = [dict(name=name, carrierId=carrier, lockStatus=lock) for name, carrier, lock in
-                         [('a1', 'BOX', 'unlock'), ('a2', None, 'unlock'), ('a3', 'BOX-2', 'lock'), ('a4', '', 'lock')]]
+                         [('a1', 'BOX', 'unlock'), ('a2', None, 'unlock'), ('a3', 'BOX-2', 'lock'), ('a4', '', 'lock'), ('via1', None, 'unlock')]]
         self.map_data = dict(mapDataList=[dict(dataCode=str(i), dataType=40, storageList=[dict(name=s['name'])])
                                          for i, s in enumerate(self.storages)],
                              mapAreaList=[dict(areaName='A', allPoints=['a1', 'a3']), dict(areaName='B', allPoints=['a2', 'a4'])])
@@ -107,14 +107,26 @@ class DeliveryTests(unittest.TestCase):
     def test_p2g_default_sends_named_actions_with_wire_wait_false(self):
         self.route_setup()
         with patch('lothar_auth.LotharAuth.status', return_value={'loggedIn': True}):
-            response = self.post(deliveryMode='p2g', waypoints=['500100'])
+            response = self.post(deliveryMode='p2g', waypoints=['via1'])
         self.assertEqual(response.status_code, 200, response.json)
         writes = [(p,b) for p,b in self.calls if p in ('/rpc/task/create','/rpc/task/append')]
         self.assertEqual(writes,[('/rpc/task/create',dict(taskId='DELIVERY-1',targets=['a1'],configId='DEF-P2G-PICK',containerTypeId=7)),
-                                 ('/rpc/task/append',dict(taskId='DELIVERY-1',taskTargets=[dict(action='DEF-P2G-MOVE',target='500100',wait=False),dict(action='DEF-P2G-DROP',target='a2',wait=False)]))])
+                                 ('/rpc/task/append',dict(taskId='DELIVERY-1',taskTargets=[dict(action='DEF-P2G-MOVE',target='via1',wait=False),dict(action='DEF-P2G-DROP',target='a2',wait=False)]))])
         plan=self.app.extensions['waypoint_flow'].row('DELIVERY-1')['plan']
         self.assertTrue(plan[1]['wait'],'Waypoint ten-second policy is independent of wire wait')
         self.assertFalse(plan[1]['apiWait'])
+
+    def test_common_point_and_via_point_are_rejected_before_pick_creation(self):
+        self.map_data['mapDataList'] += [dict(dataCode='500015',dataType=1),dict(dataCode='500019',dataType=50)]
+        with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
+            for targets in [['500015'],['500019'],['via1','500015']]:
+                with self.subTest(targets=targets):
+                    response=self.post(deliveryMode='p2g',waypoints=targets)
+                    self.assertEqual(response.status_code,400,response.json)
+                    self.assertFalse(response.json['submitted'])
+                    self.assertTrue(response.json['retryable'])
+                    self.assertIn('워크벤치만',response.json['error'])
+        self.assertFalse(any(p in ('/rpc/task/create','/rpc/task/append') for p,_ in self.calls))
 
 
 
@@ -122,8 +134,8 @@ class DeliveryTests(unittest.TestCase):
         self.route_setup()
         self.append_error = LotharRejected('invalid action DEF-P2G-MOVE')
         with patch('lothar_auth.LotharAuth.status', return_value={'loggedIn': True}):
-            response = self.post(deliveryMode='p2g', waypoints=['500100'])
-            again = self.post(deliveryMode='p2g', waypoints=['500100'])
+            response = self.post(deliveryMode='p2g', waypoints=['via1'])
+            again = self.post(deliveryMode='p2g', waypoints=['via1'])
         self.assertEqual(response.status_code,200,response.json)
         row=self.app.extensions['waypoint_flow'].row('DELIVERY-1')
         self.assertEqual(row['progress']['failureStage'],'append_rejected')
@@ -138,7 +150,7 @@ class DeliveryTests(unittest.TestCase):
         with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
             for missing in ['DEF-P2G-PICK','DEF-P2G-MOVE','DEF-P2G-DROP']:
                 self.configs=[c for c in original if c['name']!=missing]
-                response=self.post(deliveryMode='p2g',waypoints=['500100'])
+                response=self.post(deliveryMode='p2g',waypoints=['via1'])
                 self.assertEqual(response.status_code,400,response.json)
         self.assertFalse(any(p=='/rpc/task/create' for p,_ in self.calls))
 
@@ -146,14 +158,14 @@ class DeliveryTests(unittest.TestCase):
         response=self.client.post('/api/tasks/p2g-test',json=self.body)
         self.assertEqual(response.status_code,404)
         for variant in ['pair_then_append','named_actions','named_pick']:
-            response=self.client.post('/api/tasks/p2g',json=self.body|dict(deliveryMode='p2g',testVariant=variant,waypoints=['500100']))
+            response=self.client.post('/api/tasks/p2g',json=self.body|dict(deliveryMode='p2g',testVariant=variant,waypoints=['via1']))
             self.assertEqual(response.status_code,400,response.json)
         self.assertFalse(any(p=='/rpc/task/create' for p,_ in self.calls))
 
     def test_p2g_rejects_other_pick_configurations_before_create(self):
         self.route_setup()
         with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
-            response=self.post(deliveryMode='p2g',configId='DEF',waypoints=['500100'])
+            response=self.post(deliveryMode='p2g',configId='DEF',waypoints=['via1'])
         self.assertEqual(response.status_code,400,response.json)
         self.assertIn('DEF-P2G-PICK',response.json['error'])
         self.assertFalse(any(p=='/rpc/task/create' for p,_ in self.calls))
@@ -178,20 +190,20 @@ class DeliveryTests(unittest.TestCase):
         self.map_data['mapDataList'].append(dict(dataCode='500100', dataType=1))
         self.route_details = [dict(taskId='DELIVERY-1', taskDetailId=10, destText='a1', actionList=['move', 'pick'], status='EXECUTING')]
         with patch('lothar_auth.LotharAuth.status', return_value={'loggedIn': True}):
-            response = self.post(deliveryMode='p2g', waypoints=['500100'])
+            response = self.post(deliveryMode='p2g', waypoints=['via1'])
             self.assertEqual(response.status_code, 200, response.json)
-            again = self.post(deliveryMode='p2g', waypoints=['500100'])
+            again = self.post(deliveryMode='p2g', waypoints=['via1'])
             self.assertEqual(again.status_code, 200, again.json)
         writes = [(p, b) for p, b in self.calls if p in ('/rpc/task/create', '/rpc/task/append')]
         self.assertEqual(writes, [('/rpc/task/create', dict(taskId='DELIVERY-1', targets=['a1'], configId='DEF-P2G-PICK', robotGroup='T10', containerTypeId=7)),
-                                 ('/rpc/task/append', dict(taskId='DELIVERY-1', taskTargets=[dict(target='500100', action='DEF-P2G-MOVE', wait=False), dict(target='a2', action='DEF-P2G-DROP', wait=False)]))])
+                                 ('/rpc/task/append', dict(taskId='DELIVERY-1', taskTargets=[dict(target='via1', action='DEF-P2G-MOVE', wait=False), dict(target='a2', action='DEF-P2G-DROP', wait=False)]))])
         self.assertFalse(self.app.extensions['waypoint_flow'].row('DELIVERY-1')['plan'][0]['wait'])
 
     def test_p2g_http_returns_queued_before_pick_arrival_and_worker_appends_later(self):
         self.configs.append(dict(name='pick'))
         self.map_data['mapDataList'].append(dict(dataCode='500100',dataType=1))
         with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
-            response=self.client.post('/api/tasks/p2g',json=self.body|dict(deliveryMode='p2g',waypoints=['500100'],configId='DEF-P2G-PICK'))
+            response=self.client.post('/api/tasks/p2g',json=self.body|dict(deliveryMode='p2g',waypoints=['via1'],configId='DEF-P2G-PICK'))
         self.assertEqual(response.status_code,200,response.json)
         self.assertTrue(response.json['routePending'])
         self.assertEqual(self.elapsed,0)
@@ -199,7 +211,7 @@ class DeliveryTests(unittest.TestCase):
         flow=self.app.extensions['waypoint_flow']
         self.assertEqual(flow.row('DELIVERY-1')['state'],'preparing')
         with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
-            duplicate=self.client.post('/api/tasks/p2g',json=self.body|dict(taskId='DELIVERY-2',deliveryMode='p2g',waypoints=['500100'],configId='DEF-P2G-PICK'))
+            duplicate=self.client.post('/api/tasks/p2g',json=self.body|dict(taskId='DELIVERY-2',deliveryMode='p2g',waypoints=['via1'],configId='DEF-P2G-PICK'))
         self.assertEqual(duplicate.status_code,409,duplicate.json)
         self.assertEqual(sum(p=='/rpc/task/create' for p,_ in self.calls),1)
         flow.tick('DELIVERY-1')
@@ -218,7 +230,7 @@ class DeliveryTests(unittest.TestCase):
     def test_p2g_uses_selected_pick_configuration_not_hardcoded_pick(self):
         self.route_setup()
         with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
-            response=self.post(deliveryMode='p2g',configId='DEF-P2G-PICK',waypoints=['500100'])
+            response=self.post(deliveryMode='p2g',configId='DEF-P2G-PICK',waypoints=['via1'])
         self.assertEqual(response.status_code,200,response.json)
         creates=[b for p,b in self.calls if p=='/rpc/task/create']
         self.assertEqual(creates[0]['configId'],'DEF-P2G-PICK')
@@ -226,7 +238,7 @@ class DeliveryTests(unittest.TestCase):
     def test_missing_append_hook_blocks_before_any_pick_task_is_created(self):
         self.route_setup();self.invalid_pick_config=True
         with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
-            response=self.post(deliveryMode='p2g',configId='DEF-P2G-PICK',waypoints=['500100'])
+            response=self.post(deliveryMode='p2g',configId='DEF-P2G-PICK',waypoints=['via1'])
         self.assertEqual(response.status_code,400,response.json)
         self.assertFalse(response.json['submitted'])
         self.assertTrue(response.json['retryable'])
@@ -237,7 +249,7 @@ class DeliveryTests(unittest.TestCase):
         self.route_setup()
         for value in [None,True,False,'7',7.5,-1,2147483648,999]:
             with self.subTest(value=value):
-                response=self.post(deliveryMode='p2g',waypoints=['500100'],containerTypeId=value)
+                response=self.post(deliveryMode='p2g',waypoints=['via1'],containerTypeId=value)
                 self.assertEqual(response.status_code,400,response.json)
                 self.assertFalse(response.json['submitted'])
                 self.assertTrue(response.json['retryable'])
@@ -247,22 +259,22 @@ class DeliveryTests(unittest.TestCase):
     def test_type_lookup_failure_empty_or_malformed_catalogue_blocks_create(self):
         self.route_setup()
         self.type_error=URLError('offline')
-        response=self.post(deliveryMode='p2g',waypoints=['500100'])
+        response=self.post(deliveryMode='p2g',waypoints=['via1'])
         self.assertEqual(response.status_code,502,response.json)
         self.assertFalse(response.json['submitted'])
         self.type_error=None
         for rows in [[],{},[None],[dict(containerTypeId=True,name='bad')],
                      [dict(containerTypeId=7,name='')],self.types+[self.types[0]]]:
             self.types=rows
-            response=self.post(deliveryMode='p2g',waypoints=['500100'])
+            response=self.post(deliveryMode='p2g',waypoints=['via1'])
             self.assertEqual(response.status_code,400,response.json)
         self.assertFalse(any(p=='/rpc/task/create' for p,_ in self.calls))
 
     def test_type_zero_is_preserved_and_type_change_is_not_same_idempotent_request(self):
         self.route_setup()
         with patch('lothar_auth.LotharAuth.status',return_value={'loggedIn':True}):
-            response=self.post(deliveryMode='p2g',waypoints=['500100'],containerTypeId=0)
-            changed=self.post(deliveryMode='p2g',waypoints=['500100'],containerTypeId=7)
+            response=self.post(deliveryMode='p2g',waypoints=['via1'],containerTypeId=0)
+            changed=self.post(deliveryMode='p2g',waypoints=['via1'],containerTypeId=7)
         self.assertEqual(response.status_code,200,response.json)
         self.assertEqual(response.json['containerTypeId'],0)
         self.assertEqual(changed.status_code,409,changed.json)
@@ -282,7 +294,7 @@ class DeliveryTests(unittest.TestCase):
         self.configs.append(dict(name='pick'))
         self.map_data['mapDataList'].append(dict(dataCode='500100', dataType=1))
         with patch('lothar_auth.LotharAuth.status', return_value={'loggedIn': True}):
-            response = self.post(deliveryMode='p2g', waypoints=['500100'])
+            response = self.post(deliveryMode='p2g', waypoints=['via1'])
             self.assertEqual(response.status_code, 200, response.json)
             self.assertTrue(response.json['routePending'])
             flow=self.app.extensions['waypoint_flow']
@@ -294,7 +306,7 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(row['progress']['failureStage'],'hook_timeout')
             self.assertFalse(row['progress']['appendSubmitted'])
             self.assertIn('append는 전송하지 않았습니다',row['message'])
-            self.assertEqual(self.post(deliveryMode='p2g', waypoints=['500100']).status_code, 200)
+            self.assertEqual(self.post(deliveryMode='p2g', waypoints=['via1']).status_code, 200)
         self.assertEqual(sum(p == '/rpc/task/create' for p, _ in self.calls), 1)
         self.assertFalse(any(p == '/rpc/task/continue' for p, _ in self.calls))
 

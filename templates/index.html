@@ -6,7 +6,7 @@
   <button id="close-settings" type="button" aria-label="설정 닫기">×</button>
   <div class="brand"><span class="logo">T</span><div>TMS <small>TUSK MANAGEMENT SYSTEM</small></div></div>
   <div class="section-title">CONNECTION <span id="mode">서버 연결 없음</span></div>
-  <form id="server-form">
+  <form id="server-form"{% if server_host_managed %} hidden{% endif %}>
     <label>서버 IP / 호스트<input id="host" placeholder="예: 192.168.1.100" autocomplete="off"></label>
     <button class="primary" type="submit">설정 저장 · 연결</button>
   </form>
@@ -20,7 +20,7 @@
     </form>
     <button id="lothar-logout" type="button" hidden>로그아웃</button>
     <p id="lothar-auth-message" role="status" aria-live="polite"></p>
-    <p class="lothar-auth-note">이 TMS 서버에서 공유하는 로그인입니다.<br>비밀번호 저장 안 함 · 서버 재시작 시 다시 로그인</p>
+      <p id="lothar-auth-note" class="lothar-auth-note">이 TMS 서버에서 공유하는 로그인입니다.<br>화면에서 입력한 비밀번호는 저장하지 않습니다.</p>
   </section>
   <label class="map-label">지도<select id="map-select"><option value="">서버 연결 후 선택</option></select></label>
   <div class="row"><button id="refresh">새로고침</button>{% if sample_enabled %}<button id="demo">샘플 보기</button>{% endif %}</div>

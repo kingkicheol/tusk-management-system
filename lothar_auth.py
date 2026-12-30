@@ -1,4 +1,4 @@
-"""Lothar username/password login; credentials and tokens are never written to disk."""
+"""In-memory Lothar sessions with optional host-bound environment login."""
 import json
 import os
 import threading
@@ -97,6 +97,10 @@ class LotharAuth:
     def __init__(self, settings, transport=auth_request):
         self.settings, self.transport = settings, transport
         self.lock = threading.RLock()
+        self.auto_lock = threading.Lock()
+        self._auto_suspended = False
+        self._next_auto = 0
+        self._auto_error = ''
         self.key = None
         self.generation = 0
         self.clear()
@@ -119,6 +123,34 @@ class LotharAuth:
             self.clear()
             self.key = self.scope(cfg)
             self._disabled = False
+            self._auto_suspended = False
+            self._next_auto = 0
+            self._auto_error = ''
+
+    def auto_configured(self, cfg):
+        # Never send the deployment account to an address entered in the UI
+        # unless it exactly matches the administrator's configured login host.
+        return bool(cfg['host'] and cfg['host'].casefold() == os.environ.get('LOTHAR_LOGIN_HOST', '').strip().casefold()
+                    and os.environ.get('LOTHAR_USERNAME', '').strip() and os.environ.get('LOTHAR_PASSWORD', ''))
+
+    def ensure_login(self, cfg):
+        with self.auto_lock:
+            with self.lock:
+                if self.scope(self.settings()) != self.scope(cfg):
+                    return
+                self.bind(cfg)
+                if (not self.auto_configured(cfg) or self._auto_suspended
+                        or self._verified or time.monotonic() < self._next_auto):
+                    return
+                generation = self.generation
+                self._next_auto = time.monotonic() + 60
+            try:
+                self.login(os.environ.get('LOTHAR_USERNAME', ''), os.environ.get('LOTHAR_PASSWORD', ''),
+                           _expected=(self.scope(cfg), generation))
+            except AuthError:
+                with self.lock:
+                    if self.key == self.scope(cfg) and self.generation == generation:
+                        self._auto_error = '자동 로그인에 실패했습니다. 서버 연결과 .env의 로그인 설정을 확인하세요. 60초 후 다시 시도합니다.'
 
     def token(self, cfg):
         with self.lock:
@@ -145,6 +177,8 @@ class LotharAuth:
 
     def status(self, verify=False):
         cfg = self.settings()
+        if verify:
+            self.ensure_login(cfg)
         token = self.token(cfg)
         cookies = self.cookies(cfg)
         if verify and (token or cookies is not None):
@@ -169,6 +203,8 @@ class LotharAuth:
                         self.invalidate(cfg, token, cookies)
                 except Exception:
                     pass
+        if verify:
+            self.ensure_login(cfg)
         with self.lock:
             # Never attach an old server's authentication state to a new address.
             current = self.settings()
@@ -177,9 +213,11 @@ class LotharAuth:
             return dict(loggedIn=configured and self._verified, configured=configured,
                         username=self._username, expired=self._expired,
                         source='session' if self._token or self._cookies is not None else 'environment' if token else 'none',
+                        autoLogin=self.auto_configured(current), autoLoginPaused=self._auto_suspended,
+                        autoLoginError=self._auto_error,
                         host=current['host'], generation=self.generation)
 
-    def login(self, username, password):
+    def login(self, username, password, _expected=None):
         if not isinstance(username, str) or not username.strip() or len(username) > 128:
             raise AuthError('Lothar ID를 입력하세요.')
         if not isinstance(password, str) or not password or len(password) > 4096:
@@ -191,6 +229,8 @@ class LotharAuth:
         # a server change, without keeping credentials for automatic retries.
         with self.lock:
             self.bind(cfg)
+            if _expected is not None and _expected != (self.scope(cfg), self.generation):
+                raise AuthError('연결 또는 로그인 상태가 변경되었습니다. 다시 로그인하세요.')
             generation = self.generation
         try:
             # The shipped UI calls the third API argument with an undefined
@@ -228,6 +268,8 @@ class LotharAuth:
             self._cookies = cookies
             self._disabled, self._expired, self._verified = False, False, True
             self._next_check = 0
+            self._auto_suspended = False
+            self._auto_error = ''
             self.generation += 1
         return self.status()
 
@@ -237,6 +279,8 @@ class LotharAuth:
         cookies = self.cookies(cfg)
         with self.lock:
             self.clear()
+            self._auto_suspended = True
+            self._auto_error = ''
         if token or cookies is not None:
             try:
                 self.call(cfg, '/logout', token=token, cookies=cookies)
